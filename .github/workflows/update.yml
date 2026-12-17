@@ -4,9 +4,14 @@ on:
   schedule:
     - cron: "41 * * * *"   # hourly; GitHub may start it a few minutes late
   workflow_dispatch:        # "Run workflow" button for a manual refresh
+  push:
+    branches: [main]        # redeploy when you change index.html etc.
+    paths-ignore: ["data/**"]
 
 permissions:
-  contents: write
+  contents: write   # commit data/ (the verification archive has to persist between runs)
+  pages: write      # deploy the site
+  id-token: write
 
 concurrency:
   group: update-data
@@ -15,7 +20,10 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,13 +31,29 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python fetch.py
+
+      - name: Build data/latest.json
+        run: python fetch.py
+
       - name: Commit data
         run: |
           git config user.name "ambrosia-wx-bot"
           git config user.email "actions@users.noreply.github.com"
           git add data/
           if git diff --cached --quiet; then echo "no change"; exit 0; fi
-          git commit -m "data: $(date -u +%Y-%m-%dT%H:%MZ) [skip ci]"
+          git commit -m "data: $(date -u +%Y-%m-%dT%H:%MZ)"
           git pull --rebase --autostash || true
           git push
+
+      - name: Stage site
+        run: |
+          mkdir -p _site/data
+          cp index.html apple-touch-icon.png _site/
+          cp data/latest.json _site/data/
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
