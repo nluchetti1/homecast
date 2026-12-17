@@ -11,7 +11,8 @@ Sources (all endpoints and IDs probed live 2026-12-17):
                                     GRIB messages pulled by byte range from the .idx, point via eccodes
   * Verification .................. Open-Meteo previous-runs API (deterministic models) and a rolling
                                     archive this script keeps (ensemble means, REFS, time-lagged means),
-                                    scored against KCOI obs from api.weather.gov (KXMR fallback)
+                                    scored against KCOI obs from the Iowa Environmental Mesonet ASOS/AWOS archive (KXMR fallback,
+                                    api.weather.gov as a 7-day last resort), over both 7- and 30-day windows
 """
 import json, math, os, sys, time, statistics
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,7 @@ VARS = ["temperature_2m", "dew_point_2m", "relative_humidity_2m", "precipitation
         "cloud_cover", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "cape"]
 VERIF_VARS = ["temperature_2m", "dew_point_2m", "wind_speed_10m"]
 LEADS = [1, 2, 3]
+WINDOWS = [7, 30]          # verification windows, days
 
 DET = [  # key, name, Open-Meteo model id, meta folder
     ("hrrr",  "HRRR",       "ncep_hrrr_conus",      "ncep_hrrr_conus"),
@@ -342,51 +344,81 @@ def fetch_refs(times, cache_path):
 
 
 # ---------------------------------------------------------------- observations
-def fetch_obs():
+def _bin(rows):
+    """rows: iterable of (utc datetime, tempF, dewF, wind mph) -> {local hour key: rec} keeping the ob nearest the top of the hour."""
+    best = {}
+    for t, T, Td, W in rows:
+        top = (t + timedelta(minutes=30)).replace(minute=0, second=0, microsecond=0)
+        dt = abs((t - top).total_seconds())
+        if dt > 1200 or (T is None and W is None):
+            continue
+        k = local_key(top)
+        if k not in best or dt < best[k]["dt"]:
+            best[k] = dict(dt=dt, temperature_2m=T, dew_point_2m=Td, wind_speed_10m=W)
+    return best
+
+
+def obs_iem(st, days=32):
+    end = datetime.now(timezone.utc) + timedelta(days=1); beg = end - timedelta(days=days + 1)
+    params = [("station", st), ("data", "tmpf"), ("data", "dwpf"), ("data", "sknt"), ("tz", "Etc/UTC"), ("format", "onlycomma"),
+              ("latlon", "no"), ("missing", "M"), ("trace", "T"), ("report_type", "3"), ("report_type", "4"),
+              ("year1", beg.year), ("month1", beg.month), ("day1", beg.day), ("year2", end.year), ("month2", end.month), ("day2", end.day)]
+    r = S.get("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py", params=params, timeout=120); r.raise_for_status()
+    f = lambda x: None if x in ("M", "", None) else float(x)
+    rows = []
+    for line in r.text.strip().split("\n")[1:]:
+        p = line.split(",")
+        if len(p) < 5:
+            continue
+        t = datetime.strptime(p[1], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        kt = f(p[4])
+        rows.append((t, f(p[2]), f(p[3]), kt * 1.150779 if kt is not None else None))
+    return _bin(rows)
+
+
+def obs_nws(st):
     start = (datetime.now(timezone.utc) - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    j = get_json(f"https://api.weather.gov/stations/{st}/observations", dict(start=start))
+    c = lambda x, fn: fn(x["value"]) if x and x.get("value") is not None else None
+    rows = [(datetime.fromisoformat(ft["properties"]["timestamp"]),
+             c(ft["properties"].get("temperature"), lambda v: v * 9 / 5 + 32),
+             c(ft["properties"].get("dewpoint"), lambda v: v * 9 / 5 + 32),
+             c(ft["properties"].get("windSpeed"), lambda v: v / 1.609344)) for ft in j.get("features", [])]
+    return _bin(rows)
 
-    def binned(st):
-        j = get_json(f"https://api.weather.gov/stations/{st}/observations", dict(start=start))
-        best = {}
-        for f in j.get("features", []):
-            p = f["properties"]
-            t = datetime.fromisoformat(p["timestamp"])
-            top = (t + timedelta(minutes=30)).replace(minute=0, second=0, microsecond=0)
-            dt = abs((t - top).total_seconds())
-            if dt > 1200:
-                continue
-            c = lambda x, fn: fn(x["value"]) if x and x.get("value") is not None else None
-            rec = dict(dt=dt, temperature_2m=c(p.get("temperature"), lambda v: v * 9 / 5 + 32),
-                       dew_point_2m=c(p.get("dewpoint"), lambda v: v * 9 / 5 + 32),
-                       wind_speed_10m=c(p.get("windSpeed"), lambda v: v / 1.609344))
-            if rec["temperature_2m"] is None and rec["wind_speed_10m"] is None:
-                continue
-            k = local_key(top)
-            if k not in best or dt < best[k]["dt"]:
-                best[k] = rec
-        return best
 
-    try:
-        obs, st = binned("KCOI"), "KCOI"
-    except Exception as e:
-        log("KCOI failed", e); obs, st = {}, "KCOI"
-    if sum(1 for o in obs.values() if o["temperature_2m"] is not None) < 72:
-        obs, st = binned("KXMR"), "KXMR"
-    return obs, st
+def fetch_obs():
+    ntemp = lambda o: sum(1 for x in o.values() if x["temperature_2m"] is not None)
+    for st, iem in (("KCOI", "COI"), ("KXMR", "XMR")):
+        try:
+            o = obs_iem(iem)
+            if ntemp(o) >= 300:
+                return o, st + " (IEM archive)"
+            log("IEM too sparse", st, ntemp(o))
+        except Exception as e:
+            log("IEM failed", st, e)
+    for st in ("KCOI", "KXMR"):
+        try:
+            o = obs_nws(st)
+            if ntemp(o) >= 72:
+                return o, st + " (api.weather.gov, 7 days only)"
+        except Exception as e:
+            log("NWS obs failed", st, e)
+    return {}, None
 
 
 # ---------------------------------------------------------------- verification
 def prev_runs(mid):
     hv = [f"{v}_previous_day{d}" for v in VERIF_VARS for d in LEADS]
     j = get_json("https://previous-runs-api.open-meteo.com/v1/forecast",
-                 dict(latitude=LAT, longitude=LON, hourly=",".join(hv), models=mid, past_days=7, forecast_days=1, **UNITS))
+                 dict(latitude=LAT, longitude=LON, hourly=",".join(hv), models=mid, past_days=31, forecast_days=1, **UNITS))
     h = j["hourly"]
     return {(v, d): dict(zip(h["time"], h.get(f"{v}_previous_day{d}") or [])) for v in VERIF_VARS for d in LEADS}
 
 
-def score(fc_by_time, obs, var, now_key):
+def score(fc_by_time, obs, var, now_key, start_key):
     errs = [fc - obs[t][var] for t, fc in fc_by_time.items()
-            if t < now_key and fc is not None and t in obs and obs[t][var] is not None]
+            if start_key <= t < now_key and fc is not None and t in obs and obs[t][var] is not None]
     if len(errs) < 24:
         return None
     return dict(mae=round(sum(abs(e) for e in errs) / len(errs), 2), bias=round(sum(errs) / len(errs), 2), n=len(errs))
@@ -405,7 +437,7 @@ def update_archive(archive, sources, times, now_key):
                 k = k0 + 24 * d
                 if k < len(times) and s["series"].get(v) and s["series"][v][k] is not None:
                     archive.setdefault(key, {}).setdefault(v, {}).setdefault(str(d), {})[times[k]] = round(s["series"][v][k], 2)
-    cutoff = local_key(datetime.now(timezone.utc) - timedelta(days=8))
+    cutoff = local_key(datetime.now(timezone.utc) - timedelta(days=max(WINDOWS) + 1))
     for key in archive:
         for v in archive[key]:
             for d in archive[key][v]:
@@ -414,18 +446,22 @@ def update_archive(archive, sources, times, now_key):
 
 
 def verify(sources, obs, archive, now_key):
-    V = {}
+    """Returns {window: {source: {var: {lead: score}}}}."""
+    starts = {w: local_key(datetime.now(timezone.utc) - timedelta(days=w)) for w in WINDOWS}
+    V = {str(w): {} for w in WINDOWS}
     for key, name, mid, meta in DET:
         try:
             pr = prev_runs(mid)
         except Exception as e:
             log("prev runs failed", key, e); continue
-        V[key] = {v: {str(d): score(pr[(v, d)], obs, v, now_key) for d in LEADS} for v in VERIF_VARS}
+        for w in WINDOWS:
+            V[str(w)][key] = {v: {str(d): score(pr[(v, d)], obs, v, now_key, starts[w]) for d in LEADS} for v in VERIF_VARS}
     for key, s in sources.items():
         if s["kind"] == "det":
             continue
         a = archive.get(key, {})
-        V[key] = {v: {str(d): score(a.get(v, {}).get(str(d), {}), obs, v, now_key) for d in LEADS} for v in VERIF_VARS}
+        for w in WINDOWS:
+            V[str(w)][key] = {v: {str(d): score(a.get(v, {}).get(str(d), {}), obs, v, now_key, starts[w]) for d in LEADS} for v in VERIF_VARS}
     return V
 
 
@@ -490,7 +526,7 @@ def main():
     except Exception as e:
         log("obs failed", e); obs, station = {}, None
     V = verify(good, obs, archive, now_key) if obs else {}
-    W = weights(good, V) if V else None
+    W = {w: weights(good, V[w]) for w in V} if V else None
 
     for s in sources.values():  # round for size
         for grp in ("series", "p10", "p90"):
@@ -501,7 +537,8 @@ def main():
             m["precipitation"] = [rnd(x, 3) for x in m["precipitation"]]
 
     out = dict(generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), lat=LAT, lon=LON, tz=TZ_NAME,
-               times=times, sources=sources, verification=dict(station=station, n_obs=len(obs), scores=V),
+               times=times, sources=sources, verification=dict(station=station, windows=WINDOWS, scores=V,
+                                 n_obs={str(w): sum(1 for t in obs if t >= local_key(datetime.now(timezone.utc) - timedelta(days=w))) for w in WINDOWS}),
                weights=W, lead_hours=dict(day1=[0, 36], day2=[36, 60], day3=[60, 999]))
     tmp = os.path.join(OUT_DIR, "latest.json.tmp")
     json.dump(out, open(tmp, "w"), separators=(",", ":"))

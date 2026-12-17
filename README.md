@@ -9,10 +9,10 @@ A multi-model, skill-weighted 3-day forecast page for one point on Merritt Islan
   - **Time-lagged runs:** the last 4 available HRRR runs and the last 3 RRFS runs, from the Open-Meteo single-runs API, averaged into a "TL mean".
   - **GEFS and EPS:** the 31 GEFS and 51 EPS members from the Open-Meteo ensemble API, reduced to a mean, the 10th and 90th percentiles, and a rain chance from the members.
   - **REFS:** the weighted ensemble mean from NOMADS (`refs.YYYYMMDD/HH/ensprod/refs.tHHz.mean.fNN.conus.grib2`). Only the needed fields are downloaded, by byte range from the `.idx` files, then read at the house's grid point with eccodes. That's every 3 h out to 60 h, filled in to hourly. It's only downloaded again when a new REFS cycle appears.
-  - **Verification:** each model is scored on temperature, dew point and wind against the last 7–8 days of KCOI observations (KXMR fallback).
+  - **Verification:** each model is scored on temperature, dew point and wind against KCOI observations (KXMR fallback) over two windows, the last 7 days and the last 30 days. The observations come from the Iowa Environmental Mesonet archive, with api.weather.gov as a 7-day-only fallback.
     - The latest-run models are scored from Open-Meteo's previous-runs API.
-    - The TL means, GEFS, EPS and REFS are scored from `data/archive.json`, which `fetch.py` adds to each hour, so their scores fill in over the first week.
-  - **Weights:** each model's weight is 1/MAE², set separately for each variable and lead day.
+    - The TL means, GEFS, EPS and REFS are scored from `data/archive.json`, which `fetch.py` adds to each hour, so their 7-day scores fill in over the first week and their 30-day scores over the first month.
+  - **Weights:** each model's weight is 1/MAE², set separately for each variable, lead day and window. The page has a 7-day / 30-day toggle.
 - `index.html` reads `data/latest.json`. Only the NWS forecast loads live from api.weather.gov.
 
 ## Setup

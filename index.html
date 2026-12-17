@@ -112,6 +112,10 @@
     <div class="modes">
       <label><input type="radio" name="wmode" value="skill" checked> Skill-weighted</label>
       <label><input type="radio" name="wmode" value="equal"> Equal weights</label>
+    </div>
+    <div class="modes" role="radiogroup" aria-label="Verification window">
+      <label><input type="radio" name="vwin" value="7" checked> 7-day skill</label>
+      <label><input type="radio" name="vwin" value="30"> 30-day skill</label>
       <label><input type="checkbox" id="usetl" checked> Time-lagged HRRR/RRFS in place of latest run</label>
     </div>
     <div class="scroll"><table id="modeltable"></table></div>
@@ -119,7 +123,7 @@
   </section>
 
   <section class="card">
-    <h2>7-day verification</h2>
+    <h2 id="verifh">7-day verification</h2>
     <div class="modes" role="radiogroup" aria-label="Lead time">
       <label><input type="radio" name="lead" value="1" checked> Day-1 lead</label>
       <label><input type="radio" name="lead" value="2"> Day-2 lead</label>
@@ -165,7 +169,7 @@
   </section>
 
   <p class="sub">Data rebuilt hourly by a GitHub Actions job: Open-Meteo forecast, single-run, ensemble, previous-run and run-metadata APIs (CC BY 4.0);
-  REFS weighted ensemble mean from NOMADS GRIB; observations from api.weather.gov (KCOI, KXMR fallback). The official forecast loads live from api.weather.gov.</p>
+  REFS weighted ensemble mean from NOMADS GRIB; observations from the Iowa Environmental Mesonet ASOS/AWOS archive (KCOI, KXMR fallback). The official forecast loads live from api.weather.gov.</p>
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
@@ -180,8 +184,8 @@ const WEIGHT_SOURCE = { temperature_2m: "temperature_2m", dew_point_2m: "dew_poi
   wind_speed_10m: "wind_speed_10m", wind_direction_10m: "wind_speed_10m", wind_gusts_10m: "wind_speed_10m" };
 const KIND = { det: "Latest run", tl: "Time-lagged mean", ens: "Ensemble mean" };
 
-const S = { D: null, mode: "skill", useTL: true, lead: 1, enabled: {}, charts: {} };
-try { S.mode = localStorage.getItem("ambrosia_wmode") || "skill"; S.useTL = localStorage.getItem("ambrosia_tl") !== "0";
+const S = { D: null, mode: "skill", win: "7", useTL: true, lead: 1, enabled: {}, charts: {} };
+try { S.mode = localStorage.getItem("ambrosia_wmode") || "skill"; S.win = localStorage.getItem("ambrosia_vwin") || "7"; S.useTL = localStorage.getItem("ambrosia_tl") !== "0";
       S.user = JSON.parse(localStorage.getItem("ambrosia_enabled") || "{}"); } catch (e) { S.user = {}; }
 
 const $ = id => document.getElementById(id);
@@ -224,7 +228,7 @@ const members = () => ORDER.filter(inBlend);
 // ---------- weights ----------
 const leadOf = k => { const h = k - S.nowIdx; return h < 36 ? 1 : h < 60 ? 2 : 3; };
 function weightFor(v, key, lead) {
-  const W = S.D.weights;
+  const W = S.D.weights && S.D.weights[S.win];
   if (S.mode !== "skill" || !W) return 1;
   const set = W[WEIGHT_SOURCE[v] || "overall"]; const w = set && set[String(lead)];
   return w && valid(w[key]) ? w[key] : 1;
@@ -344,14 +348,16 @@ function renderModelTable() {
   $("modeltable").querySelectorAll("input[data-k]").forEach(cb => cb.addEventListener("change", e => {
     S.enabled[e.target.dataset.k] = e.target.checked; S.user[e.target.dataset.k] = e.target.checked;
     try { localStorage.setItem("ambrosia_enabled", JSON.stringify(S.user)); } catch (x) {} renderAll(); }));
-  $("weightnote").textContent = S.mode === "skill" && S.D.weights
-    ? "Weights ∝ 1 / MAE² over the last 7 days, set separately for temperature, dew point (also humidity) and wind (also gusts, direction); cloud, rain, PoP and CAPE use each model's average of the three. Day-1 weights cover the first 36 h, day-2 36–60 h, day-3 beyond. Time-lagged means use their parent model's scores. Ensemble means and REFS are scored from forecasts this site archives each hour, so until a day of matched hours builds up they get about two-thirds of a typical model's weight. A model missing a lead borrows its shorter-lead error plus 25% per day."
+  $("weightnote").textContent = S.mode === "skill" && S.D.weights && S.D.weights[S.win]
+    ? `Weights ∝ 1 / MAE² over the last ${S.win} days, set separately for temperature, dew point (also humidity) and wind (also gusts, direction); cloud, rain, PoP and CAPE use each model's average of the three. Day-1 weights cover the first 36 h, day-2 36–60 h, day-3 beyond. Time-lagged means use their parent model's scores. Ensemble means and REFS are scored from forecasts this site archives each hour, so until a day of matched hours builds up they get about two-thirds of a typical model's weight. A model missing a lead borrows its shorter-lead error plus 25% per day.`
     : S.mode === "skill" ? "No verification in the data file yet, so every model counts the same." : "Equal weights: every model counts the same at every hour.";
 }
 
 function renderVerif() {
-  const V = S.D.verification, L = String(S.lead);
-  if (!V || !V.scores || !Object.keys(V.scores).length) { $("veriftable").innerHTML = ""; $("verifnote").textContent = "No verification in this data file yet."; return; }
+  const V0 = S.D.verification, L = String(S.lead);
+  $("verifh").textContent = `${S.win}-day verification`;
+  const V = V0 && V0.scores && V0.scores[S.win] ? { station: V0.station, n_obs: (V0.n_obs || {})[S.win], scores: V0.scores[S.win] } : null;
+  if (!V || !Object.keys(V.scores).length) { $("veriftable").innerHTML = ""; $("verifnote").textContent = "No verification in this data file yet."; return; }
   const keys = ORDER.filter(k => V.scores[k] && src(k)), best = {};
   VERIF.forEach(x => { let b = null; keys.forEach(k => { const s = V.scores[k][x.v] && V.scores[k][x.v][L]; if (s && (!b || s.mae < b.mae)) b = { mae: s.mae, k }; }); best[x.v] = b && b.k; });
   const rows = keys.map(k => `<tr><td>${swatch(k)}${esc(src(k).name)}</td>` + VERIF.map(x => {
@@ -359,7 +365,7 @@ function renderVerif() {
       return s ? `<td class="${best[x.v] === k ? "best" : ""}">${r1(s.mae)}</td><td class="r">${s.bias >= 0 ? "+" : ""}${r1(s.bias)}</td>` : `<td>–</td><td></td>`; }).join("") +
     `<td class="r">${(V.scores[k].temperature_2m && V.scores[k].temperature_2m[L] && V.scores[k].temperature_2m[L].n) || "–"}</td></tr>`).join("");
   $("veriftable").innerHTML = `<thead><tr><th>Model</th>${VERIF.map(x => `<th>${x.name} MAE ${x.unit}</th><th>bias</th>`).join("")}<th>hrs</th></tr></thead><tbody>${rows}</tbody>`;
-  $("verifnote").textContent = `Forecasts issued ${S.lead} day${S.lead > 1 ? "s" : ""} before each verifying hour, scored against ${V.station} (${V.n_obs} hourly obs, last 7–8 days). Deterministic models come from Open-Meteo's previous-runs archive. Ensemble means, REFS and time-lagged means come from this site's own hourly archive, so they fill in over the first week. Gold = lowest error. Bias = model − observed. "–" = beyond that model's range or under 24 matched hours.`;
+  $("verifnote").textContent = `Forecasts issued ${S.lead} day${S.lead > 1 ? "s" : ""} before each verifying hour, scored against ${V.station} (${V.n_obs} hourly obs in the last ${S.win} days). Deterministic models come from Open-Meteo's previous-runs archive. Ensemble means, REFS and time-lagged means come from this site's own hourly archive, so they fill in over the first ${S.win === "30" ? "month" : "week"}. Gold = lowest error. Bias = model − observed. "–" = beyond that model's range or under 24 matched hours.`;
 }
 
 function renderLegend() {
@@ -471,6 +477,7 @@ async function loadNWS() {
 document.querySelectorAll("input[name=wmode]").forEach(r => { r.checked = r.value === S.mode; r.addEventListener("change", e => { S.mode = e.target.value; try { localStorage.setItem("ambrosia_wmode", S.mode); } catch (x) {} renderAll(); }); });
 $("usetl").checked = S.useTL;
 $("usetl").addEventListener("change", e => { S.useTL = e.target.checked; try { localStorage.setItem("ambrosia_tl", S.useTL ? "1" : "0"); } catch (x) {} renderAll(); });
+document.querySelectorAll("input[name=vwin]").forEach(r => { r.checked = r.value === S.win; r.addEventListener("change", e => { S.win = e.target.value; try { localStorage.setItem("ambrosia_vwin", S.win); } catch (x) {} renderAll(); }); });
 document.querySelectorAll("input[name=lead]").forEach(r => r.addEventListener("change", e => { S.lead = +e.target.value; renderVerif(); }));
 ["showlag", "showens"].forEach(id => $(id).addEventListener("change", renderCharts));
 $("every3").addEventListener("change", () => S.D && renderTable());
