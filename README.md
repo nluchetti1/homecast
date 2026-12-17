@@ -18,7 +18,7 @@ A multi-model, skill-weighted 3-day forecast page for one point on Merritt Islan
 ## Setup
 1. Create a new **public** repo (GitHub Pages needs a public repo on a free plan), e.g. `ambrosia-wx`, and upload everything in this folder, keeping `.github/workflows/update.yml` at that path.
 2. Settings → Actions → General → Workflow permissions → **Read and write permissions** → Save.
-3. Settings → Pages → Source: *Deploy from a branch* → `main` / root → Save.
+3. Settings → Pages → Build and deployment → Source: **GitHub Actions**. The workflow deploys the site itself after each data update, so don't pick "Deploy from a branch".
 4. Actions tab → **Update forecast data** → **Run workflow** to build the first `data/latest.json` (about 2–5 min; longer when a new REFS cycle is downloaded).
 5. Open `https://<user>.github.io/ambrosia-wx/`. On iPhone, open it in Safari, then Share → Add to Home Screen.
 
