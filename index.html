@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ambrosia Wx">
+<meta name="theme-color" content="#160b33">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Ambrosia Wx — Skill-Weighted Model Blend</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0624; --panel: #160b33; --panel-2: #1e1042; --line: #34205f;
+    --ink: #f4f0ff; --ink-2: #b8a9dc;
+    --pink: #ff2e88; --teal: #00e5c8; --orange: #ff8a3d; --purple: #7b3cff;
+    --grid: rgba(184,169,220,0.13); --band: rgba(0,229,200,0.12);
+    --s1:#1fa2e0; --s2:#ff2e88; --s3:#c79500; --s4:#00b38a; --s5:#9a6cf0; --s6:#f2701f; --s7:#3d6bff; --s8:#e86bb0;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin:0; background: var(--bg); color: var(--ink); font: 15px/1.45 Barlow, system-ui, sans-serif; overflow-x: clip; }
+  @media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } }
+  h1, h2 { font-family: Audiowide, Barlow, sans-serif; font-weight: 400; letter-spacing: .02em; }
+  a { color: var(--teal); }
+</style>
+</head>
+<body>
+
+<style>
+  .hero { position: relative; overflow: hidden; padding: 28px 16px 70px;
+          background: linear-gradient(180deg, #2a0a5e 0%, #7b1e8f 38%, #ff2e88 68%, #ff8a3d 100%); }
+  .hero .sun { position:absolute; right: max(4%, calc(50% - 600px)); bottom: -70px; width: 260px; height: 260px; border-radius: 50%;
+               background: linear-gradient(#ffd23f, #ff5fa0);
+               -webkit-mask: linear-gradient(180deg, #000 45%, transparent 46%, #000 49%, transparent 52%, #000 56%, transparent 60%, #000 65%, transparent 70%, #000 76%);
+                       mask: linear-gradient(180deg, #000 45%, transparent 46%, #000 49%, transparent 52%, #000 56%, transparent 60%, #000 65%, transparent 70%, #000 76%);
+               opacity: .9; }
+  .hero .palm { position:absolute; left: max(2%, calc(50% - 640px)); bottom: 0; width: 150px; opacity: .85; }
+  .hero .horizon { position:absolute; left:0; right:0; bottom:0; height: 46px;
+      background: repeating-linear-gradient(90deg, rgba(0,229,200,.55) 0 2px, transparent 2px 60px), #0d0624;
+      border-top: 2px solid var(--teal); box-shadow: 0 -6px 24px rgba(0,229,200,.45); }
+  .hero-in { position: relative; max-width: 1240px; margin: 0 auto; z-index: 1; }
+  .hero h1 { font-size: clamp(28px, 5vw, 48px); line-height: 1.05; margin: 0; color: #fff; text-shadow: 0 0 18px rgba(255,46,136,.7), 3px 3px 0 #2a0a5e; }
+  .hero .tag { color: #ffe9f4; font-weight: 600; margin-top: 6px; }
+  .hero .meta { color: #ffe0ef; font-size: 13px; margin-top: 4px; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; margin-top: 14px; align-items:center; }
+  button { background: var(--teal); color:#0d0624; border:0; border-radius:8px; padding:10px 14px; font: 600 15px Barlow, system-ui, sans-serif; cursor:pointer; min-height: 44px; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
+</style>
+<header class="hero">
+  <div class="sun"></div>
+  <svg class="palm" viewBox="0 0 150 230" aria-hidden="true"><path d="M78 230 C 80 170, 74 120, 66 80" stroke="#0d0624" stroke-width="9" fill="none"/>
+    <g fill="#0d0624"><path d="M66 80 C 40 60, 10 66, 0 86 C 22 70, 44 72, 66 82Z"/><path d="M66 80 C 50 46, 20 36, 4 44 C 30 44, 50 58, 66 82Z"/>
+    <path d="M66 80 C 74 44, 104 30, 126 38 C 100 42, 80 58, 67 82Z"/><path d="M66 80 C 96 62, 130 68, 146 90 C 120 76, 92 76, 67 83Z"/>
+    <path d="M66 80 C 62 50, 70 20, 88 8 C 78 32, 72 56, 67 82Z"/></g></svg>
+  <div class="horizon"></div>
+  <div class="hero-in">
+    <h1>Ambrosia Wx</h1>
+    <div class="tag">Merritt Island · skill-weighted 3-day blend</div>
+    <div class="meta" id="locline"></div>
+    <div class="meta" id="updated">Loading model data…</div>
+    <div class="controls"><button id="refresh">Reload data</button></div>
+  </div>
+</header>
+
+<style>
+  main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 48px; }
+  .card { background: var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size: 17px; margin: 0 0 10px; color: var(--teal); }
+  .sub { color: var(--ink-2); font-size: 13px; }
+  .warn { background: #3a0f2e; border:1px solid var(--pink); color: #ffd0e6; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 14px; }
+  .days { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap:12px; margin-bottom:16px; }
+  .day { background: linear-gradient(160deg, var(--panel-2), var(--panel)); border:1px solid var(--line); border-top: 3px solid var(--pink); border-radius:12px; padding:14px 16px; }
+  .day:nth-child(even) { border-top-color: var(--teal); }
+  .day .name { font-family: Audiowide, sans-serif; font-size:17px; }
+  .day .date { color: var(--ink-2); font-size:13px; margin-bottom:8px; }
+  .temps { display:flex; gap:22px; margin: 6px 0 10px; }
+  .big { font-family: Audiowide, sans-serif; font-size: 36px; line-height:1; font-variant-numeric: tabular-nums; }
+  .hi { color: #ff8fbf; } .lo { color: #7ff3e3; }
+  .lbl { font-size: 12px; color: var(--ink-2); }
+  .rng { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .kv { display:grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 14px; }
+  .kv span:nth-child(odd) { color: var(--ink-2); }
+  .narr { margin-top: 10px; font-size: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+</style>
+<main>
+  <div id="warnings"></div>
+  <section class="days" id="days" aria-label="Day forecasts"></section>
+
+<style>
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 14px; }
+  th, td { padding: 6px 9px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--ink-2); font-weight: 600; background: var(--panel); position: sticky; top: 0; }
+  td.l { text-align: left; }
+  .sw { width:18px; height:0; border-top-width: 4px; border-top-style: solid; display:inline-block; vertical-align: middle; margin-right: 6px; }
+  .sw.tl { border-top-style: dashed; } .sw.ens { border-top-style: dotted; }
+  .wbar { display:inline-block; height: 8px; border-radius: 4px; background: var(--teal); vertical-align: middle; margin-left: 6px; }
+  .best { color: #ffd23f; font-weight: 700; }
+  .modes { display:flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+  .modes label { display:flex; align-items:center; gap:6px; background: var(--panel-2); border:1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+  .bad { color: #ff9cc4; }
+  td .r, .r { color: var(--ink-2); font-size: 12px; }
+  tr.grp td { color: var(--pink); font-family: Audiowide, sans-serif; font-size: 13px; padding-top: 12px; }
+</style>
+  <section class="card">
+    <h2>Models, runs &amp; blend weights</h2>
+    <div class="modes">
+      <label><input type="radio" name="wmode" value="skill" checked> Skill-weighted</label>
+      <label><input type="radio" name="wmode" value="equal"> Equal weights</label>
+      <label><input type="checkbox" id="usetl" checked> Time-lagged HRRR/RRFS in place of latest run</label>
+    </div>
+    <div class="scroll"><table id="modeltable"></table></div>
+    <p class="sub" id="weightnote"></p>
+  </section>
+
+  <section class="card">
+    <h2>7-day verification</h2>
+    <div class="modes" role="radiogroup" aria-label="Lead time">
+      <label><input type="radio" name="lead" value="1" checked> Day-1 lead</label>
+      <label><input type="radio" name="lead" value="2"> Day-2 lead</label>
+      <label><input type="radio" name="lead" value="3"> Day-3 lead</label>
+    </div>
+    <div class="scroll"><table id="veriftable"></table></div>
+    <p class="sub" id="verifnote"></p>
+  </section>
+
+<style>
+  .charts { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 12px; }
+  .chartbox { position: relative; height: 270px; }
+  .legend { display:flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 10px; font-size: 14px; }
+  .legend span { display:flex; align-items:center; }
+</style>
+  <section class="card">
+    <h2>Model traces</h2>
+    <div class="legend" id="legend"></div>
+    <div class="modes"><label><input type="checkbox" id="showlag" checked> Show individual lagged HRRR/RRFS runs (temp &amp; precip)</label>
+      <label><input type="checkbox" id="showens" checked> Show GEFS/EPS 10–90% range (temp)</label></div>
+    <div class="sub">White = blend. Solid = latest deterministic run, dashed = time-lagged mean, dotted = ensemble mean. Teal band = min–max of the models in the blend. Turn models on or off in the table above.</div>
+  </section>
+  <div class="charts">
+    <div class="card"><h2>Temperature °F</h2><div class="chartbox"><canvas id="c_temp"></canvas></div></div>
+    <div class="card"><h2>Dew point °F</h2><div class="chartbox"><canvas id="c_dew"></canvas></div></div>
+    <div class="card"><h2>Wind gusts mph</h2><div class="chartbox"><canvas id="c_gust"></canvas></div></div>
+    <div class="card"><h2>Cloud cover %</h2><div class="chartbox"><canvas id="c_cloud"></canvas></div></div>
+    <div class="card"><h2>Accumulated precip in</h2><div class="chartbox"><canvas id="c_qpf"></canvas></div></div>
+    <div class="card"><h2>CAPE J/kg</h2><div class="chartbox"><canvas id="c_cape"></canvas></div></div>
+  </div>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <h2>Blended hourly forecast</h2>
+      <label class="sub"><input type="checkbox" id="every3" checked> every 3 hours</label>
+    </div>
+    <div class="scroll" style="max-height:520px"><table id="hourly"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>NWS Melbourne official forecast</h2>
+    <div id="nws" class="sub">Loading…</div>
+  </section>
+
+  <p class="sub">Data rebuilt hourly by a GitHub Actions job: Open-Meteo forecast, single-run, ensemble, previous-run and run-metadata APIs (CC BY 4.0);
+  REFS weighted ensemble mean from NOMADS GRIB; observations from api.weather.gov (KCOI, KXMR fallback). The official forecast loads live from api.weather.gov.</p>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+{
+"use strict";
+const TZ = "America/New_York";
+const FAMILY = ["hrrr","rrfs","nbm","gfs","ecmwf","aifs","icon","gem"];
+const ORDER = ["hrrr","hrrr_tl","rrfs","rrfs_tl","nbm","gfs","ecmwf","aifs","icon","gem","refs","gefs","eps"];
+const VERIF = [{ v: "temperature_2m", name: "Temp", unit: "°F" }, { v: "dew_point_2m", name: "Dew pt", unit: "°F" }, { v: "wind_speed_10m", name: "Wind", unit: "mph" }];
+const WEIGHT_SOURCE = { temperature_2m: "temperature_2m", dew_point_2m: "dew_point_2m", relative_humidity_2m: "dew_point_2m",
+  wind_speed_10m: "wind_speed_10m", wind_direction_10m: "wind_speed_10m", wind_gusts_10m: "wind_speed_10m" };
+const KIND = { det: "Latest run", tl: "Time-lagged mean", ens: "Ensemble mean" };
+
+const S = { D: null, mode: "skill", useTL: true, lead: 1, enabled: {}, charts: {} };
+try { S.mode = localStorage.getItem("ambrosia_wmode") || "skill"; S.useTL = localStorage.getItem("ambrosia_tl") !== "0";
+      S.user = JSON.parse(localStorage.getItem("ambrosia_enabled") || "{}"); } catch (e) { S.user = {}; }
+
+const $ = id => document.getElementById(id);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const valid = v => v !== null && v !== undefined && !Number.isNaN(v);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const r0 = v => valid(v) ? Math.round(v) : "–", r1 = v => valid(v) ? v.toFixed(1) : "–", r2 = v => valid(v) ? v.toFixed(2) : "–";
+const sum = xs => xs.reduce((a, b) => a + b, 0), avg = xs => sum(xs) / xs.length, max = xs => Math.max(...xs), min = xs => Math.min(...xs);
+const fmtKey = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", hourCycle:"h23" });
+const localKey = d => { const p = Object.fromEntries(fmtKey.formatToParts(d).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:00`; };
+const dateOf = t => t.slice(0, 10), hourOf = t => +t.slice(11, 13);
+const utcNoon = d => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd, 12)); };
+const dayName = d => utcNoon(d).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+const shortDate = d => utcNoon(d).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const addDays = (d, n) => { const x = utcNoon(d); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const hourLabel = t => { const h = hourOf(t); return `${dayName(dateOf(t)).slice(0, 3)} ${h % 12 || 12}${h < 12 ? "a" : "p"}`; };
+const compass = deg => valid(deg) ? ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"][Math.round(deg / 22.5) % 16] : "–";
+function sky(p, night) { if (!valid(p)) return "–"; if (p < 13) return night ? "Clear" : "Sunny"; if (p < 38) return night ? "Mostly clear" : "Mostly sunny";
+  if (p < 63) return night ? "Partly cloudy" : "Partly sunny"; if (p < 88) return "Mostly cloudy"; return "Cloudy"; }
+const runLabel = iso => { if (!iso) return "–"; const d = new Date(iso); return `${String(d.getUTCHours()).padStart(2, "0")}Z ${d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" })}`; };
+const ago = iso => { const h = (Date.now() - new Date(iso).getTime()) / 3.6e6; return h < 1 ? `${Math.round(h * 60)} min ago` : `${h.toFixed(1)} h ago`; };
+
+// ---------- source helpers ----------
+const src = k => S.D.sources[k];
+const has = k => src(k) && src(k).series;
+const colorOf = k => css("--s" + (FAMILY.indexOf(src(k).family) + 1));
+function defaultOn(k) {
+  if (k in S.user) return S.user[k];
+  return true;
+}
+function inBlend(k) {
+  if (!has(k) || !S.enabled[k]) return false;
+  const s = src(k);
+  if (S.useTL && s.kind === "det" && has(k + "_tl")) return false;   // TL mean replaces its latest run
+  if (!S.useTL && s.kind === "tl") return false;
+  return true;
+}
+const members = () => ORDER.filter(inBlend);
+
+// ---------- weights ----------
+const leadOf = k => { const h = k - S.nowIdx; return h < 36 ? 1 : h < 60 ? 2 : 3; };
+function weightFor(v, key, lead) {
+  const W = S.D.weights;
+  if (S.mode !== "skill" || !W) return 1;
+  const set = W[WEIGHT_SOURCE[v] || "overall"]; const w = set && set[String(lead)];
+  return w && valid(w[key]) ? w[key] : 1;
+}
+function hasLead(key, lead) {
+  const a = src(key).series.temperature_2m;
+  for (let k = S.nowIdx; k <= S.endIdx; k++) if (leadOf(k) === lead && valid(a[k])) return true;
+  return false;
+}
+function normWeights(v, lead) {
+  const ks = members().filter(k => hasLead(k, lead)), ws = ks.map(k => weightFor(v, k, lead)), s = sum(ws);
+  return Object.fromEntries(ks.map((k, i) => [k, s ? ws[i] / s : 0]));
+}
+
+// ---------- blend ----------
+const series = (k, v) => src(k).series[v] || [];
+function wmean(pairs) { let a = 0, b = 0; pairs.forEach(([x, w]) => { if (valid(x)) { a += x * w; b += w; } }); return b ? a / b : null; }
+function blend(v) { const ms = members(); return S.times.map((_, k) => wmean(ms.map(m => [series(m, v)[k], weightFor(v, m, leadOf(k))]))); }
+function spread(v) { const ms = members(); return S.times.map((_, k) => { const xs = ms.map(m => series(m, v)[k]).filter(valid); return xs.length ? [min(xs), max(xs)] : [null, null]; }); }
+function blendDir() {
+  const ms = members();
+  return S.times.map((_, k) => { let u = 0, w = 0, n = 0;
+    ms.forEach(m => { const s = series(m, "wind_speed_10m")[k], d = series(m, "wind_direction_10m")[k], wt = weightFor("wind_direction_10m", m, leadOf(k));
+      if (valid(s) && valid(d)) { u += wt * s * Math.sin(d * Math.PI / 180); w += wt * s * Math.cos(d * Math.PI / 180); n++; } });
+    return n ? (Math.atan2(u, w) * 180 / Math.PI + 360) % 360 : null; });
+}
+function cumulative(a) { let s = 0, any = false; return a.map(x => { if (valid(x)) { s += x; any = true; } return any ? s : null; }); }
+
+// ---------- periods ----------
+function win(a, b) { let i = S.times.indexOf(a), j = S.times.indexOf(b); if (i < 0) i = 0; if (j < 0) j = S.times.length - 1; i = Math.max(i, S.nowIdx); return i <= j ? [i, j] : null; }
+function perModel(r, v, fn, need = 0.75) {
+  const [i, j] = r, n = j - i + 1, out = {};
+  members().forEach(m => { const xs = series(m, v).slice(i, j + 1).filter(valid); if (xs.length >= Math.max(1, Math.floor(n * need))) out[m] = fn(xs); });
+  return out;
+}
+function summarize(o, v, r) {
+  const ks = Object.keys(o); if (!ks.length) return null;
+  const L = leadOf(Math.round((r[0] + r[1]) / 2)), vals = ks.map(k => o[k]);
+  return { mean: wmean(ks.map(k => [o[k], weightFor(v, k, L)])), lo: min(vals), hi: max(vals), n: ks.length };
+}
+function buildDays() {
+  const nowK = S.times[S.nowIdx], today = dateOf(nowK), nowH = hourOf(nowK), late = nowH >= 15, dirs = blendDir();
+  return [0, 1, 2, 3].map(off => {
+    const d = addDays(today, off), isT = off === 0, night = isT && late;
+    const dayR = win(`${d}T07:00`, `${d}T19:00`);
+    const nightR = isT ? win(nowK, `${addDays(d, 1)}T08:00`) : win(`${addDays(d, -1)}T19:00`, `${d}T08:00`);
+    const hi = dayR && !night ? summarize(perModel(dayR, "temperature_2m", max, isT ? 0.4 : 0.75), "temperature_2m", dayR) : null;
+    const lo = isT && !late ? null : (nightR ? summarize(perModel(nightR, "temperature_2m", min), "temperature_2m", nightR) : null);
+    const rainR = isT ? win(nowK, `${addDays(d, 1)}T07:00`) : win(`${d}T00:00`, `${d}T23:00`);
+    const qpfO = rainR ? perModel(rainR, "precipitation", sum, 0.5) : {};
+    const qs = rainR ? summarize(qpfO, "precipitation", rainR) : null;
+    const wet = Object.values(qpfO).filter(x => x >= 0.01).length;
+    const pop = rainR ? summarize(perModel(rainR, "precipitation_probability", max, 0.5), "precipitation_probability", rainR) : null;
+    const wr = night ? nightR : (dayR || rainR);
+    const ws = wr && summarize(perModel(wr, "wind_speed_10m", max, 0.5), "wind_speed_10m", wr);
+    const wg = wr && summarize(perModel(wr, "wind_gusts_10m", max, 0.5), "wind_gusts_10m", wr);
+    const cc = wr && summarize(perModel(wr, "cloud_cover", avg, 0.5), "cloud_cover", wr);
+    const cape = wr && summarize(perModel(wr, "cape", max, 0.5), "cape", wr);
+    let dir = null;
+    if (wr) { let u = 0, v = 0; dirs.slice(wr[0], wr[1] + 1).filter(valid).forEach(x => { u += Math.sin(x * Math.PI / 180); v += Math.cos(x * Math.PI / 180); }); dir = (Math.atan2(u, v) * 180 / Math.PI + 360) % 360; }
+    return { d, label: isT ? (late ? "Tonight" : "Today") : dayName(d), night, hi, lo, qs, wet, nmod: Object.keys(qpfO).length, pop, ws, wg, cc, cape, dir };
+  });
+}
+function narrative(x) {
+  const p = [];
+  if (x.cc) p.push(sky(x.cc.mean, x.night) + ".");
+  if (x.hi) p.push(`High ${r0(x.hi.mean)}°.`);
+  if (x.lo) p.push(`${x.night ? "Low" : "Morning low"} ${r0(x.lo.mean)}°.`);
+  if (x.ws) p.push(`${compass(x.dir)} wind up to ${r0(x.ws.mean)} mph` + (x.wg && x.wg.mean >= x.ws.mean + 5 ? `, gusts to ${r0(x.wg.mean)}.` : "."));
+  if (x.nmod) p.push(x.wet ? `${x.wet} of ${x.nmod} models show measurable rain (blend ${r2(x.qs.mean)}", wettest ${r2(x.qs.hi)}").` : "No model shows measurable rain.");
+  if (x.cape && x.cape.hi >= 500) p.push(`CAPE up to ${r0(x.cape.hi)} J/kg in the most unstable model — thunder possible.`);
+  return p.join(" ");
+}
+
+// ---------- render ----------
+function renderDays() {
+  $("days").innerHTML = buildDays().map(x => `
+    <article class="day"><div class="name">${x.label}</div><div class="date">${shortDate(x.d)}</div>
+      <div class="temps">
+        ${x.hi ? `<div><div class="lbl">High</div><div class="big hi">${r0(x.hi.mean)}°</div><div class="rng">${r0(x.hi.lo)}–${r0(x.hi.hi)}° · ${x.hi.n} models</div></div>` : ""}
+        ${x.lo ? `<div><div class="lbl">${x.night ? "Low" : "Morning low"}</div><div class="big lo">${r0(x.lo.mean)}°</div><div class="rng">${r0(x.lo.lo)}–${r0(x.lo.hi)}° · ${x.lo.n} models</div></div>` : ""}
+      </div>
+      <div class="kv">
+        <span>Sky</span><span>${x.cc ? `${sky(x.cc.mean, x.night)} (${r0(x.cc.mean)}%)` : "–"}</span>
+        <span>Wind</span><span>${compass(x.dir)} ${x.ws ? r0(x.ws.mean) : "–"} mph${x.wg ? ` · gust ${r0(x.wg.mean)} (${r0(x.wg.lo)}–${r0(x.wg.hi)})` : ""}</span>
+        <span>Rain</span><span>${x.qs ? `${r2(x.qs.mean)}" · ${x.wet}/${x.nmod} models wet` : "–"}</span>
+        <span>PoP</span><span>${x.pop ? `${r0(x.pop.mean)}% (${r0(x.pop.lo)}–${r0(x.pop.hi)})` : "–"}</span>
+        <span>Max CAPE</span><span>${x.cape ? `${r0(x.cape.mean)} J/kg (${r0(x.cape.lo)}–${r0(x.cape.hi)})` : "–"}</span>
+      </div>
+      <div class="narr">${narrative(x)}</div></article>`).join("");
+}
+
+function swatch(k) { const s = src(k); return `<span class="sw ${s.kind}" style="border-top-color:${colorOf(k)}"></span>`; }
+function runText(k) {
+  const s = src(k);
+  if (s.kind === "tl" && s.members) return s.members.map(m => runLabel(m.run).split(" ")[0]).join(", ") + " " + runLabel(s.members[0].run).split(" ").slice(1).join(" ");
+  return runLabel(s.run);
+}
+function renderModelTable() {
+  const wt = [1, 2, 3].map(L => normWeights("temperature_2m", L)), ww = normWeights("wind_speed_10m", 1);
+  const groups = [["Deterministic", ORDER.filter(k => src(k) && src(k).kind === "det")], ["Time-lagged", ORDER.filter(k => src(k) && src(k).kind === "tl")], ["Ensembles", ORDER.filter(k => src(k) && src(k).kind === "ens")]];
+  const cell = (w, k) => valid(w[k]) ? `${r0(w[k] * 100)}%<span class="wbar" style="width:${Math.round(w[k] * 80)}px"></span>` : "–";
+  let rows = "";
+  groups.forEach(([g, ks]) => {
+    if (!ks.length) return;
+    rows += `<tr class="grp"><td colspan="8">${g}</td></tr>`;
+    ks.forEach(k => {
+      const s = src(k), ok = has(k), replaced = ok && S.enabled[k] && !inBlend(k);
+      const what = s.kind === "tl" ? `${s.n_members} runs` : s.kind === "ens" ? (s.n_members ? `${s.n_members} members` : "weighted mean") : "";
+      rows += `<tr><td><label><input type="checkbox" data-k="${k}" ${S.enabled[k] ? "checked" : ""} ${ok ? "" : "disabled"}> ${swatch(k)}${esc(s.name)}</label> <span class="r">${what}</span></td>
+        <td class="l">${ok ? runText(k) : `<span class="bad" title="${esc(s.error || "")}">unavailable</span>`}</td>
+        <td class="r">${s.run ? ago(s.run) : ""}</td>
+        <td>${replaced ? '<span class="r">replaced by TL</span>' : cell(wt[0], k)}</td><td>${replaced ? "" : cell(wt[1], k)}</td><td>${replaced ? "" : cell(wt[2], k)}</td><td>${replaced ? "" : cell(ww, k)}</td></tr>`;
+    });
+  });
+  $("modeltable").innerHTML = `<thead><tr><th>Model</th><th style="text-align:left">Run(s)</th><th>Age</th><th>Temp wt D1</th><th>D2</th><th>D3</th><th>Wind wt D1</th></tr></thead><tbody>${rows}</tbody>`;
+  $("modeltable").querySelectorAll("input[data-k]").forEach(cb => cb.addEventListener("change", e => {
+    S.enabled[e.target.dataset.k] = e.target.checked; S.user[e.target.dataset.k] = e.target.checked;
+    try { localStorage.setItem("ambrosia_enabled", JSON.stringify(S.user)); } catch (x) {} renderAll(); }));
+  $("weightnote").textContent = S.mode === "skill" && S.D.weights
+    ? "Weights ∝ 1 / MAE² over the last 7 days, set separately for temperature, dew point (also humidity) and wind (also gusts, direction); cloud, rain, PoP and CAPE use each model's average of the three. Day-1 weights cover the first 36 h, day-2 36–60 h, day-3 beyond. Time-lagged means use their parent model's scores. Ensemble means and REFS are scored from forecasts this site archives each hour, so until a day of matched hours builds up they get about two-thirds of a typical model's weight. A model missing a lead borrows its shorter-lead error plus 25% per day."
+    : S.mode === "skill" ? "No verification in the data file yet, so every model counts the same." : "Equal weights: every model counts the same at every hour.";
+}
+
+function renderVerif() {
+  const V = S.D.verification, L = String(S.lead);
+  if (!V || !V.scores || !Object.keys(V.scores).length) { $("veriftable").innerHTML = ""; $("verifnote").textContent = "No verification in this data file yet."; return; }
+  const keys = ORDER.filter(k => V.scores[k] && src(k)), best = {};
+  VERIF.forEach(x => { let b = null; keys.forEach(k => { const s = V.scores[k][x.v] && V.scores[k][x.v][L]; if (s && (!b || s.mae < b.mae)) b = { mae: s.mae, k }; }); best[x.v] = b && b.k; });
+  const rows = keys.map(k => `<tr><td>${swatch(k)}${esc(src(k).name)}</td>` + VERIF.map(x => {
+      const s = V.scores[k][x.v] && V.scores[k][x.v][L];
+      return s ? `<td class="${best[x.v] === k ? "best" : ""}">${r1(s.mae)}</td><td class="r">${s.bias >= 0 ? "+" : ""}${r1(s.bias)}</td>` : `<td>–</td><td></td>`; }).join("") +
+    `<td class="r">${(V.scores[k].temperature_2m && V.scores[k].temperature_2m[L] && V.scores[k].temperature_2m[L].n) || "–"}</td></tr>`).join("");
+  $("veriftable").innerHTML = `<thead><tr><th>Model</th>${VERIF.map(x => `<th>${x.name} MAE ${x.unit}</th><th>bias</th>`).join("")}<th>hrs</th></tr></thead><tbody>${rows}</tbody>`;
+  $("verifnote").textContent = `Forecasts issued ${S.lead} day${S.lead > 1 ? "s" : ""} before each verifying hour, scored against ${V.station} (${V.n_obs} hourly obs, last 7–8 days). Deterministic models come from Open-Meteo's previous-runs archive. Ensemble means, REFS and time-lagged means come from this site's own hourly archive, so they fill in over the first week. Gold = lowest error. Bias = model − observed. "–" = beyond that model's range or under 24 matched hours.`;
+}
+
+function renderLegend() {
+  $("legend").innerHTML = ORDER.filter(k => has(k) && inBlend(k)).map(k => `<span>${swatch(k)}${esc(src(k).name)}</span>`).join("") +
+    `<span><span class="sw" style="border-top-color:#fff;border-top-width:5px"></span><b>Blend</b></span>`;
+}
+
+const crosshair = { id: "crosshair", afterDatasetsDraw(c) {
+  const a = c.tooltip && c.tooltip.getActiveElements(); if (!a || !a.length) return;
+  const x = a[0].element.x, { top, bottom } = c.chartArea, ctx = c.ctx;
+  ctx.save(); ctx.strokeStyle = "#ff2e88"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.restore(); } };
+const DASH = { det: [], tl: [7, 4], ens: [2, 3] };
+function lineChart(id, v, o = {}) {
+  if (!window.Chart) return;
+  const sl = a => a.slice(S.nowIdx, S.endIdx + 1), xf = o.cum ? cumulative : (a => a), ds = [];
+  if (!o.cum) { const sp = sl(spread(v));
+    ds.push({ label: "_min", data: sp.map(x => x[0]), borderWidth: 0, pointRadius: 0, fill: false });
+    ds.push({ label: "_max", data: sp.map(x => x[1]), borderWidth: 0, pointRadius: 0, backgroundColor: css("--band"), fill: "-1" }); }
+  if (o.ensband && $("showens").checked) ["gefs", "eps"].filter(k => inBlend(k) && src(k).p10).forEach(k => {
+    const c = colorOf(k);
+    ds.push({ label: "_p10" + k, data: sl(src(k).p10[v]), borderColor: c + "66", borderWidth: 1, borderDash: [2, 4], pointRadius: 0, fill: false });
+    ds.push({ label: "_p90" + k, data: sl(src(k).p90[v]), borderColor: c + "66", borderWidth: 1, borderDash: [2, 4], pointRadius: 0, fill: false }); });
+  if (o.lag && $("showlag").checked) ["hrrr_tl", "rrfs_tl"].filter(k => has(k) && S.enabled[k]).forEach(k => src(k).members.forEach(m => {
+    ds.push({ label: `${src(src(k).family).name} ${runLabel(m.run).split(" ")[0]}`, data: xf(sl(m[v])), borderColor: colorOf(k) + "80", borderWidth: 1, pointRadius: 0, tension: .25 }); }));
+  ORDER.filter(inBlend).forEach(k => {
+    ds.push({ label: src(k).name, data: xf(sl(series(k, v))), borderColor: colorOf(k), backgroundColor: colorOf(k), borderDash: DASH[src(k).kind], borderWidth: 1.8, pointRadius: 0, tension: .25 }); });
+  let b;
+  if (o.cum) { const ms = members(), cums = ms.map(m => cumulative(sl(series(m, v))));
+    b = sl(S.times).map((_, k) => wmean(ms.map((m, j) => [cums[j][k], weightFor(v, m, leadOf(k + S.nowIdx))]))); }
+  else b = sl(blend(v));
+  ds.push({ label: "Blend", data: b, borderColor: "#ffffff", backgroundColor: "#ffffff", borderWidth: 3.2, pointRadius: 0, tension: .25 });
+  if (S.charts[id]) S.charts[id].destroy();
+  const txt = css("--ink-2"), grid = css("--grid");
+  S.charts[id] = new Chart($(id), { type: "line", data: { labels: sl(S.times).map(hourLabel), datasets: ds }, plugins: [crosshair],
+    options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
+      plugins: { legend: { display: false }, tooltip: { backgroundColor: "#1e1042", borderColor: "#ff2e88", borderWidth: 1,
+        filter: it => !it.dataset.label.startsWith("_") && valid(it.parsed.y),
+        itemSort: (a, b2) => a.dataset.label === "Blend" ? -1 : b2.dataset.label === "Blend" ? 1 : b2.parsed.y - a.parsed.y,
+        callbacks: { label: it => ` ${it.dataset.label}: ${o.cum ? it.parsed.y.toFixed(2) : Math.round(it.parsed.y)}${o.unit || ""}` } } },
+      scales: { x: { ticks: { color: txt, maxRotation: 0, autoSkip: true, maxTicksLimit: 9 }, grid: { color: grid } },
+                y: { ticks: { color: txt }, grid: { color: grid }, min: o.min, max: o.max, beginAtZero: !!o.zero } } } });
+}
+function renderCharts() {
+  lineChart("c_temp", "temperature_2m", { unit: "°", lag: true, ensband: true });
+  lineChart("c_dew", "dew_point_2m", { unit: "°" });
+  lineChart("c_gust", "wind_gusts_10m", { unit: " mph", zero: true });
+  lineChart("c_cloud", "cloud_cover", { unit: "%", min: 0, max: 100 });
+  lineChart("c_qpf", "precipitation", { unit: '"', cum: true, zero: true, lag: true });
+  lineChart("c_cape", "cape", { unit: " J/kg", zero: true });
+}
+function renderTable() {
+  const step = $("every3").checked ? 3 : 1;
+  const T = blend("temperature_2m"), TS = spread("temperature_2m"), D = blend("dew_point_2m"), RH = blend("relative_humidity_2m"),
+        C = blend("cloud_cover"), W = blend("wind_speed_10m"), G = blend("wind_gusts_10m"), WD = blendDir(), P = blend("precipitation"),
+        PP = blend("precipitation_probability"), K = blend("cape");
+  let rows = "", last = null;
+  for (let k = S.nowIdx; k <= S.endIdx; k += step) {
+    const t = S.times[k]; let p = 0, any = false;
+    for (let q = k; q < k + step && q <= S.endIdx; q++) if (valid(P[q])) { p += P[q]; any = true; }
+    const nd = last && dateOf(t) !== last; last = dateOf(t);
+    rows += `<tr style="${nd ? "border-top:2px solid var(--pink)" : ""}"><td>${hourLabel(t)}</td><td>${r0(T[k])}° <span class="r">${valid(TS[k][0]) ? r0(TS[k][0]) + "–" + r0(TS[k][1]) : ""}</span></td>
+      <td>${r0(D[k])}°</td><td>${r0(RH[k])}%</td><td>${r0(C[k])}%</td><td>${compass(WD[k])} ${r0(W[k])}</td><td>${r0(G[k])}</td>
+      <td>${any ? r2(p) : "–"}</td><td>${valid(PP[k]) ? r0(PP[k]) + "%" : "–"}</td><td>${r0(K[k])}</td></tr>`;
+  }
+  $("hourly").innerHTML = `<thead><tr><th>Time ET</th><th>Temp <span class="r">range</span></th><th>Dew</th><th>RH</th><th>Cloud</th><th>Wind mph</th><th>Gust</th><th>Precip${step > 1 ? " 3h" : ""}</th><th>PoP</th><th>CAPE</th></tr></thead><tbody>${rows}</tbody>`;
+}
+function renderHeader() {
+  const D = S.D, gen = new Date(D.generated), hrs = (Date.now() - gen) / 3.6e6;
+  const n = ORDER.filter(has).length, tot = ORDER.filter(k => src(k)).length;
+  $("locline").textContent = `${D.lat.toFixed(4)}°N ${Math.abs(D.lon).toFixed(4)}°W`;
+  $("updated").textContent = `Data built ${gen.toLocaleString("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" })} ET (${ago(D.generated)}) · ${n} of ${tot} sources`;
+  const failed = ORDER.filter(k => src(k) && !has(k));
+  $("warnings").innerHTML = (hrs > 3 ? `<div class="warn"><b>Data is ${hrs.toFixed(1)} h old.</b> The hourly GitHub Actions job may have failed or been paused; check the repo's Actions tab.</div>` : "") +
+    (failed.length ? `<div class="warn">Not in this update: ${failed.map(k => `${esc(src(k).name)} (${esc(src(k).error || "error")})`).join("; ")}.</div>` : "");
+}
+function renderAll() {
+  if (!S.D) return;
+  renderHeader(); renderModelTable(); renderVerif(); renderLegend(); renderDays(); renderCharts(); renderTable();
+}
+
+async function loadData() {
+  try {
+    const r = await fetch("data/latest.json?t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    S.D = await r.json();
+  } catch (e) {
+    $("updated").textContent = "";
+    $("warnings").innerHTML = `<div class="warn"><b>Couldn't load data/latest.json</b> (${esc(e.message)}). The page reads the file the hourly GitHub Actions job writes, so open it from GitHub Pages after the first job has run. The Claude app's preview can't load it.</div>`;
+    return;
+  }
+  S.times = S.D.times;
+  const now = localKey(new Date());
+  S.nowIdx = Math.max(0, S.times.indexOf(now));
+  S.endIdx = S.times.indexOf(addDays(dateOf(S.times[S.nowIdx]), 3) + "T23:00"); if (S.endIdx < 0) S.endIdx = S.times.length - 1;
+  ORDER.forEach(k => { if (src(k)) S.enabled[k] = defaultOn(k); });
+  renderAll();
+}
+async function loadNWS() {
+  try {
+    const H = { headers: { Accept: "application/geo+json" } };
+    const p = await (await fetch(`https://api.weather.gov/points/${(S.D ? S.D.lat : 28.4501).toFixed(4)},${(S.D ? S.D.lon : -80.6893).toFixed(4)}`, H)).json();
+    const f = await (await fetch(p.properties.forecast, H)).json();
+    $("nws").innerHTML = `<div class="days" style="margin:0">${f.properties.periods.slice(0, 7).map(x => {
+      const pop = x.probabilityOfPrecipitation && valid(x.probabilityOfPrecipitation.value) && x.probabilityOfPrecipitation.value > 0 ? ` · ${x.probabilityOfPrecipitation.value}%` : "";
+      return `<div style="color:var(--ink)"><b>${esc(x.name)} — ${esc(x.temperature)}°${pop}</b><br><span class="sub">${esc(x.detailedForecast)}</span></div>`; }).join("")}</div>`;
+  } catch (e) { $("nws").textContent = "NWS forecast unavailable (" + e.message + ")."; }
+}
+
+document.querySelectorAll("input[name=wmode]").forEach(r => { r.checked = r.value === S.mode; r.addEventListener("change", e => { S.mode = e.target.value; try { localStorage.setItem("ambrosia_wmode", S.mode); } catch (x) {} renderAll(); }); });
+$("usetl").checked = S.useTL;
+$("usetl").addEventListener("change", e => { S.useTL = e.target.checked; try { localStorage.setItem("ambrosia_tl", S.useTL ? "1" : "0"); } catch (x) {} renderAll(); });
+document.querySelectorAll("input[name=lead]").forEach(r => r.addEventListener("change", e => { S.lead = +e.target.value; renderVerif(); }));
+["showlag", "showens"].forEach(id => $(id).addEventListener("change", renderCharts));
+$("every3").addEventListener("change", () => S.D && renderTable());
+$("refresh").addEventListener("click", () => { loadData(); loadNWS(); });
+setInterval(loadData, 15 * 60 * 1000);
+loadData().then(loadNWS);
+}
+</script>
+</body>
+</html>
