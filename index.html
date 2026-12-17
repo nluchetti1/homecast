@@ -48,7 +48,13 @@
   .hero .meta { color: #ffe0ef; font-size: 13px; margin-top: 4px; }
   .controls { display:flex; flex-wrap:wrap; gap:8px; margin-top: 14px; align-items:center; }
   button { background: var(--teal); color:#0d0624; border:0; border-radius:8px; padding:10px 14px; font: 600 15px Barlow, system-ui, sans-serif; cursor:pointer; min-height: 44px; }
-  button:focus-visible, input:focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
+  button.ghost { background: rgba(13,6,36,.6); color: #fff; border:1px solid rgba(255,255,255,.4); }
+  select, .hero input { background: rgba(13,6,36,.8); color: #fff; border:1px solid rgba(255,255,255,.4); border-radius:8px; padding:9px 10px; font: 16px Barlow, system-ui, sans-serif; min-height: 44px; }
+  .hero input.num { width: 118px; }
+  .hero input.addr { width: min(100%, 300px); }
+  .custom { display:none; flex-wrap:wrap; gap:8px; margin-top: 8px; align-items:center; }
+  .custom.on { display:flex; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
 </style>
 <header class="hero">
   <div class="sun"></div>
@@ -59,10 +65,21 @@
   <div class="horizon"></div>
   <div class="hero-in">
     <h1>Ambrosia Wx</h1>
-    <div class="tag">Merritt Island · skill-weighted 3-day blend</div>
+    <div class="tag"><span id="locname">Loading…</span> · skill-weighted 3-day blend</div>
     <div class="meta" id="locline"></div>
     <div class="meta" id="updated">Loading model data…</div>
-    <div class="controls"><button id="refresh">Reload data</button></div>
+    <div class="controls">
+      <select id="locsel" aria-label="Location"></select>
+      <button id="refresh">Reload</button>
+      <button class="ghost" id="share">Copy share link</button>
+    </div>
+    <div class="custom" id="custom">
+      <input class="addr" id="addr" placeholder="Address, city or ZIP" aria-label="Address search">
+      <button class="ghost" id="find">Find</button>
+      <input class="num" id="lat" type="number" step="0.0001" placeholder="Lat" aria-label="Latitude">
+      <input class="num" id="lon" type="number" step="0.0001" placeholder="Lon" aria-label="Longitude">
+      <button id="go">Forecast here</button>
+    </div>
   </div>
 </header>
 
@@ -169,14 +186,14 @@
   </section>
 
   <p class="sub">Data rebuilt hourly by a GitHub Actions job: Open-Meteo forecast, single-run, ensemble, previous-run and run-metadata APIs (CC BY 4.0);
-  REFS weighted ensemble mean from NOMADS GRIB; observations from the Iowa Environmental Mesonet ASOS/AWOS archive (KCOI, KXMR fallback). The official forecast loads live from api.weather.gov.</p>
+  REFS weighted ensemble mean from NOMADS GRIB (saved locations only); observations from the Iowa Environmental Mesonet ASOS/AWOS archive (KCOI, KXMR fallback). The official forecast loads live from api.weather.gov.</p>
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script>
 {
 "use strict";
-const TZ = "America/New_York";
+let TZ = "America/New_York";
 const FAMILY = ["hrrr","rrfs","nbm","gfs","ecmwf","aifs","icon","gem"];
 const ORDER = ["hrrr","hrrr_tl","rrfs","rrfs_tl","nbm","gfs","ecmwf","aifs","icon","gem","refs","gefs","eps"];
 const VERIF = [{ v: "temperature_2m", name: "Temp", unit: "°F" }, { v: "dew_point_2m", name: "Dew pt", unit: "°F" }, { v: "wind_speed_10m", name: "Wind", unit: "mph" }];
@@ -194,7 +211,10 @@ const valid = v => v !== null && v !== undefined && !Number.isNaN(v);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const r0 = v => valid(v) ? Math.round(v) : "–", r1 = v => valid(v) ? v.toFixed(1) : "–", r2 = v => valid(v) ? v.toFixed(2) : "–";
 const sum = xs => xs.reduce((a, b) => a + b, 0), avg = xs => sum(xs) / xs.length, max = xs => Math.max(...xs), min = xs => Math.min(...xs);
-const fmtKey = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", hourCycle:"h23" });
+let fmtKey;
+function setTZ(tz) { TZ = tz; fmtKey = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", hourCycle:"h23" }); }
+setTZ(TZ);
+const tzAbbr = () => { try { return new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName: "short" }).formatToParts(new Date()).find(p => p.type === "timeZoneName").value; } catch (e) { return ""; } };
 const localKey = d => { const p = Object.fromEntries(fmtKey.formatToParts(d).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:00`; };
 const dateOf = t => t.slice(0, 10), hourOf = t => +t.slice(11, 13);
 const utcNoon = d => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd, 12)); };
@@ -430,15 +450,17 @@ function renderTable() {
       <td>${r0(D[k])}°</td><td>${r0(RH[k])}%</td><td>${r0(C[k])}%</td><td>${compass(WD[k])} ${r0(W[k])}</td><td>${r0(G[k])}</td>
       <td>${any ? r2(p) : "–"}</td><td>${valid(PP[k]) ? r0(PP[k]) + "%" : "–"}</td><td>${r0(K[k])}</td></tr>`;
   }
-  $("hourly").innerHTML = `<thead><tr><th>Time ET</th><th>Temp <span class="r">range</span></th><th>Dew</th><th>RH</th><th>Cloud</th><th>Wind mph</th><th>Gust</th><th>Precip${step > 1 ? " 3h" : ""}</th><th>PoP</th><th>CAPE</th></tr></thead><tbody>${rows}</tbody>`;
+  $("hourly").innerHTML = `<thead><tr><th>Time ${tzAbbr()}</th><th>Temp <span class="r">range</span></th><th>Dew</th><th>RH</th><th>Cloud</th><th>Wind mph</th><th>Gust</th><th>Precip${step > 1 ? " 3h" : ""}</th><th>PoP</th><th>CAPE</th></tr></thead><tbody>${rows}</tbody>`;
 }
 function renderHeader() {
   const D = S.D, gen = new Date(D.generated), hrs = (Date.now() - gen) / 3.6e6;
   const n = ORDER.filter(has).length, tot = ORDER.filter(k => src(k)).length;
-  $("locline").textContent = `${D.lat.toFixed(4)}°N ${Math.abs(D.lon).toFixed(4)}°W`;
-  $("updated").textContent = `Data built ${gen.toLocaleString("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" })} ET (${ago(D.generated)}) · ${n} of ${tot} sources`;
+  $("locname").textContent = D.name;
+  $("locline").textContent = `${Math.abs(D.lat).toFixed(4)}°${D.lat >= 0 ? "N" : "S"} ${Math.abs(D.lon).toFixed(4)}°${D.lon >= 0 ? "E" : "W"}` + (D.live ? " · computed live in this browser" : "");
+  $("updated").textContent = `${D.live ? "Pulled" : "Data built"} ${gen.toLocaleString("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" })} ${tzAbbr()} (${ago(D.generated)}) · ${n} of ${tot} sources`;
   const failed = ORDER.filter(k => src(k) && !has(k));
-  $("warnings").innerHTML = (hrs > 3 ? `<div class="warn"><b>Data is ${hrs.toFixed(1)} h old.</b> The hourly GitHub Actions job may have failed or been paused; check the repo's Actions tab.</div>` : "") +
+  $("warnings").innerHTML = (D.live ? `<div class="warn"><b>Custom location, computed in your browser.</b> It includes everything except REFS, which needs the hourly job's GRIB step. GEFS/EPS and time-lagged means have no scoring history here, so they get estimated weights. To get the full version, add this spot to <code>locations.json</code> in the repo.</div>` : "") +
+    (!D.live && hrs > 3 ? `<div class="warn"><b>Data is ${hrs.toFixed(1)} h old.</b> The hourly GitHub Actions job may have failed or been paused; check the repo's Actions tab.</div>` : "") +
     (failed.length ? `<div class="warn">Not in this update: ${failed.map(k => `${esc(src(k).name)} (${esc(src(k).error || "error")})`).join("; ")}.</div>` : "");
 }
 function renderAll() {
@@ -446,23 +468,162 @@ function renderAll() {
   renderHeader(); renderModelTable(); renderVerif(); renderLegend(); renderDays(); renderCharts(); renderTable();
 }
 
-async function loadData() {
-  try {
-    const r = await fetch("data/latest.json?t=" + Date.now(), { cache: "no-store" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    S.D = await r.json();
-  } catch (e) {
-    $("updated").textContent = "";
-    $("warnings").innerHTML = `<div class="warn"><b>Couldn't load data/latest.json</b> (${esc(e.message)}). The page reads the file the hourly GitHub Actions job writes, so open it from GitHub Pages after the first job has run. The Claude app's preview can't load it.</div>`;
-    return;
-  }
-  S.times = S.D.times;
-  const now = localKey(new Date());
-  S.nowIdx = Math.max(0, S.times.indexOf(now));
+// ---------- location handling ----------
+let MENU = [];
+function setData(D) {
+  S.D = D; setTZ(D.tz || "America/New_York");
+  S.times = D.times;
+  S.nowIdx = Math.max(0, S.times.indexOf(localKey(new Date())));
   S.endIdx = S.times.indexOf(addDays(dateOf(S.times[S.nowIdx]), 3) + "T23:00"); if (S.endIdx < 0) S.endIdx = S.times.length - 1;
-  ORDER.forEach(k => { if (src(k)) S.enabled[k] = defaultOn(k); });
-  renderAll();
+  S.enabled = {}; ORDER.forEach(k => { if (src(k)) S.enabled[k] = defaultOn(k); });
+  document.title = `Ambrosia Wx — ${D.name}`;
+  renderAll(); loadNWS();
 }
+function fail(msg) { $("updated").textContent = ""; $("warnings").innerHTML = `<div class="warn">${msg}</div>`; }
+async function loadMenu() {
+  try { const r = await fetch("data/locations.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) MENU = (await r.json()).locations || []; } catch (e) {}
+  $("locsel").innerHTML = MENU.map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("") + `<option value="__custom">Custom location…</option>`;
+}
+async function loadSaved(id) {
+  $("custom").classList.remove("on"); $("updated").textContent = "Loading…";
+  try {
+    const r = await fetch(`data/${encodeURIComponent(id)}.json?t=` + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    setData(await r.json());
+    S.cur = { id }; try { localStorage.setItem("ambrosia_loc", JSON.stringify(S.cur)); } catch (e) {}
+  } catch (e) {
+    fail(`<b>Couldn't load data/${esc(id)}.json</b> (${esc(e.message)}). The page reads files that the hourly GitHub Actions job writes, so open it from GitHub Pages once the first job has run. The Claude app's preview can't load them.`);
+  }
+}
+async function loadCustom(lat, lon, name) {
+  $("custom").classList.add("on"); $("locsel").value = "__custom";
+  $("lat").value = lat.toFixed(4); $("lon").value = lon.toFixed(4);
+  S.cur = { lat, lon, name }; try { localStorage.setItem("ambrosia_loc", JSON.stringify(S.cur)); } catch (e) {}
+  try { setData(await liveBuild(lat, lon, name, msg => $("updated").textContent = msg)); }
+  catch (e) { fail(`<b>Couldn't build a forecast for ${esc(name)}.</b> ${esc(e.message)}`); }
+}
+function reload() { if (!S.cur) return; S.cur.id ? loadSaved(S.cur.id) : loadCustom(S.cur.lat, S.cur.lon, S.cur.name); }
+
+// ---------- live builder (same data shape as the hourly job, minus REFS and the forecast archive) ----------
+const OMU = tz => `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=${encodeURIComponent(tz)}`;
+const LVARS = ["temperature_2m","dew_point_2m","relative_humidity_2m","precipitation","precipitation_probability","cloud_cover","wind_speed_10m","wind_direction_10m","wind_gusts_10m","cape"];
+const LDET = [["hrrr","HRRR","ncep_hrrr_conus","ncep_hrrr_conus"],["rrfs","RRFS","ncep_rrfs_conus","ncep_rrfs_conus"],["nbm","NBM","ncep_nbm_conus","ncep_nbm_conus"],
+  ["gfs","GFS","gfs_global","ncep_gfs013"],["ecmwf","ECMWF IFS","ecmwf_ifs","ecmwf_ifs"],["aifs","ECMWF AIFS","ecmwf_aifs025_single","ecmwf_aifs025_single"],
+  ["icon","ICON","icon_global","dwd_icon_global_native"],["gem","GEM","gem_global","cmc_gem_gdps_15km"]];
+const LENS = [["gefs","GEFS mean","gfs025","ncep_gefs025","gfs"],["eps","EPS mean","ecmwf_ifs025","ecmwf_ifs025_ensemble","ecmwf"]];
+const LENSV = ["temperature_2m","dew_point_2m","precipitation","cloud_cover","wind_speed_10m","wind_direction_10m","wind_gusts_10m","cape"];
+async function jget(u, opt) { const r = await fetch(u, opt); const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw new Error(j.reason || j.detail || ("HTTP " + r.status)); return j; }
+const alignTo = (st, sv, times) => { const m = new Map(st.map((t, i) => [t, i])); return times.map(t => m.has(t) ? sv[m.get(t)] : null); };
+const vecMean = (pairs) => { let u = 0, w = 0, n = 0; pairs.forEach(([s, d]) => { if (valid(s) && valid(d)) { u += s * Math.sin(d * Math.PI / 180); w += s * Math.cos(d * Math.PI / 180); n++; } }); return n ? (Math.atan2(u, w) * 180 / Math.PI + 360) % 360 : null; };
+const pctl = (xs, q) => { xs = [...xs].sort((a, b) => a - b); const k = (xs.length - 1) * q, f = Math.floor(k), c = Math.ceil(k); return f === c ? xs[f] : xs[f] + (xs[c] - xs[f]) * (k - f); };
+async function runMeta(folder, host = "https://api.open-meteo.com") {
+  try { const j = await jget(`${host}/data/${folder}/static/meta.json`); return new Date(j.last_run_initialisation_time * 1000).toISOString().slice(0, 16) + "Z"; } catch (e) { return null; }
+}
+async function liveBuild(lat, lon, name, progress) {
+  progress("Pulling models…");
+  const base = `latitude=${lat}&longitude=${lon}`;
+  const first = await jget(`https://api.open-meteo.com/v1/forecast?${base}&hourly=temperature_2m&forecast_days=5&timezone=auto`);
+  const tz = first.timezone || "UTC", U = OMU(tz), sources = {};
+  let times = null;
+  const detRes = await Promise.allSettled(LDET.map(([k, n, id, meta]) => Promise.all([jget(`https://api.open-meteo.com/v1/forecast?${base}&hourly=${LVARS.join(",")}&models=${id}&forecast_days=5${U}`), runMeta(meta)])));
+  detRes.forEach((r, i) => { if (r.status === "fulfilled" && !times) times = r.value[0].hourly.time; });
+  if (!times) throw new Error("No model returned data for this point.");
+  detRes.forEach((r, i) => {
+    const [k, n] = LDET[i];
+    if (r.status !== "fulfilled") { sources[k] = { name: n, kind: "det", family: k, error: r.reason.message }; return; }
+    const h = r.value[0].hourly, ser = {}; LVARS.forEach(v => ser[v] = alignTo(h.time, h[v] || h.time.map(() => null), times));
+    sources[k] = ser.temperature_2m.some(valid) ? { name: n, kind: "det", family: k, run: r.value[1], series: ser } : { name: n, kind: "det", family: k, error: "no data at this location" };
+  });
+  progress("Pulling time-lagged runs and ensembles…");
+  const now = new Date(); now.setUTCMinutes(0, 0, 0);
+  const lag = async (parent, id, want, back) => {
+    if (!sources[parent].series) return;
+    const runs = [];
+    for (let h = 0; h <= back && runs.length < want; h++) {
+      const rt = new Date(now - h * 3.6e6), rs = rt.toISOString().slice(0, 13) + ":00";
+      try {
+        const j = await jget(`https://single-runs-api.open-meteo.com/v1/forecast?${base}&hourly=${LVARS.join(",")}&models=${id}&run=${rs}&forecast_hours=84${U}`);
+        const ser = {}; LVARS.forEach(v => ser[v] = alignTo(j.hourly.time, j.hourly[v] || [], times));
+        if (ser.temperature_2m.filter(valid).length >= 6) runs.push({ run: rs + "Z", series: ser });
+      } catch (e) { /* run not available */ }
+    }
+    if (!runs.length) return;
+    const mean = {};
+    LVARS.forEach(v => { mean[v] = times.map((_, k) => v === "wind_direction_10m" ? vecMean(runs.map(r => [r.series.wind_speed_10m[k], r.series.wind_direction_10m[k]]))
+      : (xs => xs.length ? avg(xs) : null)(runs.map(r => r.series[v][k]).filter(valid))); });
+    sources[parent + "_tl"] = { name: `${sources[parent].name} TL mean`, kind: "tl", family: parent, run: runs[0].run, n_members: runs.length, series: mean,
+      members: runs.map(r => ({ run: r.run, temperature_2m: r.series.temperature_2m, precipitation: r.series.precipitation })) };
+  };
+  const ens = async ([k, n, id, meta, fam]) => {
+    try {
+      const [j, run] = await Promise.all([jget(`https://ensemble-api.open-meteo.com/v1/ensemble?${base}&hourly=${LENSV.join(",")}&models=${id}&forecast_days=5${U}`), runMeta(meta, "https://ensemble-api.open-meteo.com")]);
+      const h = j.hourly, ser = {}, p10 = {}, p90 = {}; let nm = 0;
+      LENSV.forEach(v => {
+        const cols = Object.keys(h).filter(c => c === v || c.startsWith(v + "_member")).map(c => h[c]); nm = Math.max(nm, cols.length);
+        const m = [], lo = [], hi = [];
+        h.time.forEach((_, i) => { const xs = cols.map(c => c[i]).filter(valid);
+          if (v === "wind_direction_10m") { m.push(vecMean(xs.map(d => [1, d]))); lo.push(null); hi.push(null); return; }
+          m.push(xs.length ? avg(xs) : null); lo.push(xs.length > 2 ? pctl(xs, .1) : null); hi.push(xs.length > 2 ? pctl(xs, .9) : null); });
+        ser[v] = alignTo(h.time, m, times); p10[v] = alignTo(h.time, lo, times); p90[v] = alignTo(h.time, hi, times);
+      });
+      const pc = Object.keys(h).filter(c => c === "precipitation" || c.startsWith("precipitation_member")).map(c => h[c]);
+      ser.precipitation_probability = alignTo(h.time, h.time.map((_, i) => { const xs = pc.map(c => c[i]).filter(valid); return xs.length ? Math.round(100 * xs.filter(x => x >= 0.01).length / xs.length) : null; }), times);
+      ser.relative_humidity_2m = times.map(() => null);
+      sources[k] = { name: n, kind: "ens", family: fam, run, n_members: nm, series: ser, p10, p90 };
+    } catch (e) { sources[k] = { name: n, kind: "ens", family: fam, error: e.message }; }
+  };
+  await Promise.all([lag("hrrr", "ncep_hrrr_conus", 4, 10), lag("rrfs", "ncep_rrfs_conus", 3, 20), ...LENS.map(ens)]);
+  sources.refs = { name: "REFS mean", kind: "ens", family: "rrfs", error: "only for saved locations (built by the hourly job)" };
+
+  progress("Scoring models against the nearest station…");
+  const kf = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", hourCycle:"h23" });
+  const key = d => { const p = Object.fromEntries(kf.formatToParts(d).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:00`; };
+  const bin = rows => { const best = {}; rows.forEach(([t, T, Td, W]) => { const top = new Date(Math.round(t / 3.6e6) * 3.6e6), dt = Math.abs(t - top);
+    if (dt > 1.2e6 || (!valid(T) && !valid(W))) return; const k = key(top); if (!best[k] || dt < best[k].dt) best[k] = { dt, temperature_2m: T, dew_point_2m: Td, wind_speed_10m: W }; }); return best; };
+  let obs = {}, station = null;
+  try {
+    const pts = await jget(`https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`);
+    const st = (await jget(pts.properties.observationStations)).features.slice(0, 3).map(f => f.properties.stationIdentifier);
+    const end = new Date(Date.now() + 864e5), beg = new Date(Date.now() - 33 * 864e5);
+    for (const sid of st) {
+      try {
+        const iem = sid.length === 4 && sid[0] === "K" ? sid.slice(1) : sid;
+        const q = `station=${iem}&data=tmpf&data=dwpf&data=sknt&tz=Etc/UTC&format=onlycomma&latlon=no&missing=M&report_type=3&report_type=4&year1=${beg.getUTCFullYear()}&month1=${beg.getUTCMonth() + 1}&day1=${beg.getUTCDate()}&year2=${end.getUTCFullYear()}&month2=${end.getUTCMonth() + 1}&day2=${end.getUTCDate()}`;
+        const txt = await (await fetch("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?" + q)).text();
+        const f = x => (x === "M" || x === "" || x === undefined) ? null : +x;
+        const o = bin(txt.trim().split("\n").slice(1).map(l => l.split(",")).filter(p => p.length >= 5)
+          .map(p => [Date.parse(p[1].replace(" ", "T") + ":00Z"), f(p[2]), f(p[3]), valid(f(p[4])) ? f(p[4]) * 1.150779 : null]));
+        if (Object.values(o).filter(x => valid(x.temperature_2m)).length >= 300) { obs = o; station = sid + " (IEM archive)"; break; }
+      } catch (e) {}
+    }
+  } catch (e) { /* outside NWS coverage */ }
+
+  const W = {}, V = {};
+  if (station) {
+    const nowKey = key(new Date());
+    const prev = await Promise.allSettled(LDET.map(([k, n, id]) => sources[k].series ? jget(`https://previous-runs-api.open-meteo.com/v1/forecast?${base}&hourly=${VERIF.flatMap(x => [1, 2, 3].map(d => `${x.v}_previous_day${d}`)).join(",")}&models=${id}&past_days=31&forecast_days=1${U}`) : Promise.reject(new Error("skip"))));
+    for (const win of ["7", "30"]) {
+      const startKey = key(new Date(Date.now() - (+win) * 864e5)); V[win] = {};
+      prev.forEach((r, i) => { if (r.status !== "fulfilled") return; const h = r.value.hourly, k = LDET[i][0]; V[win][k] = {};
+        VERIF.forEach(x => { V[win][k][x.v] = {}; [1, 2, 3].forEach(d => { const arr = h[`${x.v}_previous_day${d}`] || [], errs = [];
+          h.time.forEach((t, j) => { if (t >= startKey && t < nowKey && valid(arr[j]) && obs[t] && valid(obs[t][x.v])) errs.push(arr[j] - obs[t][x.v]); });
+          V[win][k][x.v][d] = errs.length >= 24 ? { mae: +avg(errs.map(Math.abs)).toFixed(2), bias: +avg(errs).toFixed(2), n: errs.length } : null; }); }); });
+      // weights: same rules as fetch.py
+      const good = Object.keys(sources).filter(k => sources[k].series), Ww = {};
+      VERIF.forEach(x => { Ww[x.v] = {}; [1, 2, 3].forEach(d => { const mae = {};
+        good.forEach(k => { for (const c of [k, sources[k].kind === "tl" ? sources[k].family : null]) { if (!c || !V[win][c]) continue;
+          for (let l = d; l >= 1; l--) { const sc = V[win][c][x.v] && V[win][c][x.v][l]; if (sc) { mae[k] = sc.mae * Math.pow(1.25, d - l); break; } } if (k in mae) break; } });
+        const vals = Object.values(mae).sort((a, b) => a - b); if (!vals.length) return; const med = vals[Math.floor(vals.length / 2)];
+        Ww[x.v][d] = Object.fromEntries(good.map(k => [k, 1 / Math.max(mae[k] ?? med * 1.25, 0.3) ** 2])); }); });
+      Ww.overall = {}; [1, 2, 3].forEach(d => { Ww.overall[d] = {}; good.forEach(k => { const parts = VERIF.map(x => Ww[x.v][d] ? Ww[x.v][d][k] / sum(Object.values(Ww[x.v][d])) : null).filter(valid); Ww.overall[d][k] = parts.length ? avg(parts) : 1; }); });
+      W[win] = Ww;
+    }
+  }
+  const n_obs = { "7": 0, "30": 0 }; ["7", "30"].forEach(w => { const sk = key(new Date(Date.now() - (+w) * 864e5)); n_obs[w] = Object.keys(obs).filter(t => t >= sk).length; });
+  return { id: null, live: true, name, lat, lon, tz, times, sources, generated: new Date().toISOString(),
+           verification: station ? { station, windows: [7, 30], scores: V, n_obs } : null, weights: station ? W : null };
+}
+
 async function loadNWS() {
   try {
     const H = { headers: { Accept: "application/geo+json" } };
@@ -481,9 +642,43 @@ document.querySelectorAll("input[name=vwin]").forEach(r => { r.checked = r.value
 document.querySelectorAll("input[name=lead]").forEach(r => r.addEventListener("change", e => { S.lead = +e.target.value; renderVerif(); }));
 ["showlag", "showens"].forEach(id => $(id).addEventListener("change", renderCharts));
 $("every3").addEventListener("change", () => S.D && renderTable());
-$("refresh").addEventListener("click", () => { loadData(); loadNWS(); });
-setInterval(loadData, 15 * 60 * 1000);
-loadData().then(loadNWS);
+$("refresh").addEventListener("click", reload);
+$("locsel").addEventListener("change", e => {
+  if (e.target.value === "__custom") { $("custom").classList.add("on"); $("addr").focus(); return; }
+  history.replaceState(null, "", "?loc=" + encodeURIComponent(e.target.value)); loadSaved(e.target.value);
+});
+async function geocode(q) {
+  const j = await jget("https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=1&SingleLine=" + encodeURIComponent(q));
+  const c = j.candidates && j.candidates[0]; if (!c) throw new Error("No match for that address.");
+  return { lat: c.location.y, lon: c.location.x, name: c.address };
+}
+function goCustom(lat, lon, name) {
+  const q = new URLSearchParams({ lat: lat.toFixed(4), lon: lon.toFixed(4), name });
+  history.replaceState(null, "", "?" + q); loadCustom(lat, lon, name);
+}
+$("find").addEventListener("click", async () => { const q = $("addr").value.trim(); if (!q) return;
+  try { const g = await geocode(q); goCustom(g.lat, g.lon, g.name); } catch (e) { fail(esc(e.message)); } });
+$("addr").addEventListener("keydown", e => { if (e.key === "Enter") $("find").click(); });
+$("go").addEventListener("click", () => { const lat = parseFloat($("lat").value), lon = parseFloat($("lon").value);
+  if (!valid(lat) || !valid(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return fail("Enter a latitude and longitude in decimal degrees, e.g. 35.7796, -78.6382.");
+  goCustom(lat, lon, `${lat.toFixed(3)}, ${lon.toFixed(3)}`); });
+$("share").addEventListener("click", async e => {
+  const u = location.origin + location.pathname + location.search;
+  try { await navigator.clipboard.writeText(u); e.target.textContent = "Link copied"; } catch (x) { prompt("Copy this link:", u); }
+  setTimeout(() => e.target.textContent = "Copy share link", 2000);
+});
+setInterval(() => { if (S.cur && S.cur.id) loadSaved(S.cur.id); }, 15 * 60 * 1000);
+(async () => {
+  await loadMenu();
+  const p = new URLSearchParams(location.search);
+  let saved = null; try { saved = JSON.parse(localStorage.getItem("ambrosia_loc")); } catch (e) {}
+  if (p.get("lat") && p.get("lon")) return goCustom(+p.get("lat"), +p.get("lon"), p.get("name") || `${(+p.get("lat")).toFixed(3)}, ${(+p.get("lon")).toFixed(3)}`);
+  const id = p.get("loc") || (saved && saved.id) || (MENU[0] && MENU[0].id);
+  if (!p.get("loc") && saved && !saved.id && valid(saved.lat)) return loadCustom(saved.lat, saved.lon, saved.name);
+  if (id) { $("locsel").value = id; return loadSaved(id); }
+  $("locsel").value = "__custom"; $("custom").classList.add("on");
+  fail("No saved locations yet. Search an address above, or run the GitHub Actions job to build the saved ones.");
+})();
 }
 </script>
 </body>
