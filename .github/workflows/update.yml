@@ -6,7 +6,7 @@ on:
   workflow_dispatch:        # "Run workflow" button for a manual refresh
   push:
     branches: [main]        # redeploy when you change index.html etc.
-    paths-ignore: ["data/**"]
+    paths-ignore: ["data/**"]   # editing locations.json or index.html triggers a rebuild + redeploy
 
 permissions:
   contents: write   # commit data/ (the verification archive has to persist between runs)
@@ -49,7 +49,10 @@ jobs:
         run: |
           mkdir -p _site/data
           cp index.html apple-touch-icon.png _site/
-          cp data/latest.json _site/data/
+          cp data/locations.json _site/data/
+          for f in data/*.json; do
+            case "$(basename "$f")" in archive_*|refs_cache.json|locations.json) ;; *) cp "$f" _site/data/ ;; esac
+          done
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
