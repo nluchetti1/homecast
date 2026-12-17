@@ -3,7 +3,7 @@
 A multi-model, skill-weighted 3-day forecast page for one point on Merritt Island, rebuilt every hour by GitHub Actions.
 
 ## How it works
-- `fetch.py` runs hourly (`.github/workflows/update.yml`, at :41 past the hour) and writes `data/latest.json`:
+- `fetch.py` runs hourly (`.github/workflows/update.yml`, at :41 past the hour). For every place in `locations.json` it writes `data/<id>.json`, and it writes `data/locations.json`, which is the page's location menu:
   - **Latest runs:** HRRR, RRFS, NBM, GFS, ECMWF IFS, ECMWF AIFS, ICON and GEM, from the Open-Meteo forecast API.
   - **Run times:** the run each model came from, from Open-Meteo's `/data/<model>/static/meta.json`.
   - **Time-lagged runs:** the last 4 available HRRR runs and the last 3 RRFS runs, from the Open-Meteo single-runs API, averaged into a "TL mean".
@@ -13,7 +13,26 @@ A multi-model, skill-weighted 3-day forecast page for one point on Merritt Islan
     - The latest-run models are scored from Open-Meteo's previous-runs API.
     - The TL means, GEFS, EPS and REFS are scored from `data/archive.json`, which `fetch.py` adds to each hour, so their 7-day scores fill in over the first week and their 30-day scores over the first month.
   - **Weights:** each model's weight is 1/MAE², set separately for each variable, lead day and window. The page has a 7-day / 30-day toggle.
-- `index.html` reads `data/latest.json`. Only the NWS forecast loads live from api.weather.gov.
+- `index.html` reads the saved locations' files. Only the NWS forecast loads live from api.weather.gov.
+- **Custom location** (in the menu): search an address or type a lat/lon. The page then builds the same forecast live in the browser from Open-Meteo, the Iowa Environmental Mesonet (IEM) and NWS, using the nearest NWS observing station for scoring. It leaves out two things:
+  - REFS, which needs the GRIB step.
+  - The forecast archive. GEFS/EPS and the time-lagged means get estimated weights.
+- **Share links:** `?loc=<id>` for a saved location, `?lat=..&lon=..&name=..` for a custom one. The page's "Copy share link" button makes them.
+
+## Adding family locations
+Edit `locations.json` and commit; the push triggers a rebuild:
+```json
+[
+  { "id": "home", "name": "Home · Merritt Island", "lat": 28.4501, "lon": -80.6893, "station": "KCOI", "tz": "America/New_York" },
+  { "name": "Mom & Dad", "lat": 35.78, "lon": -78.64, "tz": "America/New_York" }
+]
+```
+- `id` is optional. If you leave it out, it's made from the name ("mom-dad"), and it's what goes in share links.
+- `station` is optional. Without it, the job uses the nearest NWS observing station that has 300+ hours in the IEM archive.
+- `tz` defaults to `America/New_York`.
+- REFS only covers CONUS. A location outside it just shows REFS as unavailable.
+- **Each location adds about 35 Open-Meteo requests an hour.** The free tier allows 10,000 a day, which works out to roughly 8–10 locations.
+- **The repo is public, so these coordinates are too.** For family homes, round them to two decimals (about 1 km); at 2.5–3 km grid spacing it makes no real difference to the forecast.
 
 ## Setup
 1. Create a new **public** repo (GitHub Pages needs a public repo on a free plan), e.g. `ambrosia-wx`, and upload everything in this folder, keeping `.github/workflows/update.yml` at that path.
