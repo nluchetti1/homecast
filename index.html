@@ -12,6 +12,7 @@
 <title>Ambrosia Wx — Skill-Weighted Model Blend</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root {
     color-scheme: dark;
@@ -22,6 +23,7 @@
     --s1:#1fa2e0; --s2:#ff2e88; --s3:#c79500; --s4:#00b38a; --s5:#9a6cf0; --s6:#f2701f; --s7:#3d6bff; --s8:#e86bb0;
   }
   * { box-sizing: border-box; min-width: 0; }
+  [hidden] { display: none !important; }
   body { margin:0; background: var(--bg); color: var(--ink); font: 15px/1.45 Barlow, system-ui, sans-serif; overflow-x: clip; }
   @media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } }
   h1, h2 { font-family: Audiowide, Barlow, sans-serif; font-weight: 400; letter-spacing: .02em; }
@@ -52,6 +54,9 @@
   select, .hero input { background: rgba(13,6,36,.8); color: #fff; border:1px solid rgba(255,255,255,.4); border-radius:8px; padding:9px 10px; font: 16px Barlow, system-ui, sans-serif; min-height: 44px; }
   .hero input.num { width: 118px; }
   .hero input.addr { width: min(100%, 300px); }
+  .tabs { display:flex; gap:6px; margin-top: 14px; }
+  .tabs button { background: rgba(13,6,36,.55); color:#fff; border:1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 8px 18px; }
+  .tabs button[aria-selected=true] { background: var(--teal); color: #0d0624; border-color: var(--teal); }
   .custom { display:none; flex-wrap:wrap; gap:8px; margin-top: 8px; align-items:center; }
   .custom.on { display:flex; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
@@ -68,7 +73,11 @@
     <div class="tag"><span id="locname">Loading…</span> · skill-weighted 3-day blend</div>
     <div class="meta" id="locline"></div>
     <div class="meta" id="updated">Loading model data…</div>
-    <div class="controls">
+    <nav class="tabs" role="tablist" aria-label="View">
+      <button role="tab" id="tab-wx" aria-selected="true">Weather</button>
+      <button role="tab" id="tab-boat" aria-selected="false">Boating</button>
+    </nav>
+    <div class="controls" id="wxcontrols">
       <select id="locsel" aria-label="Location"></select>
       <button id="refresh">Reload</button>
       <button class="ghost" id="share">Copy share link</button>
@@ -103,7 +112,7 @@
   .kv span:nth-child(odd) { color: var(--ink-2); }
   .narr { margin-top: 10px; font-size: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
 </style>
-<main>
+<main id="wxmain">
   <div id="warnings"></div>
   <section class="days" id="days" aria-label="Day forecasts"></section>
 
@@ -189,7 +198,87 @@
   REFS weighted ensemble mean from NOMADS GRIB (saved locations only); observations from the Iowa Environmental Mesonet ASOS/AWOS archive (KCOI, KXMR fallback). The official forecast loads live from api.weather.gov.</p>
 </main>
 
+<main id="boatmain" hidden>
+  <div id="bwarn"></div>
+  <section class="card" id="bnow"><h2>Right now</h2><div class="sub">Loading…</div></section>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <h2>Inlet outlook — next 3 days</h2>
+      <div class="modes" role="radiogroup" aria-label="Point" id="bpoints"></div>
+    </div>
+    <div id="bstrip"></div>
+    <p class="sub" id="bdetail">Tap an hour for details.</p>
+  </section>
+
+  <section class="days" id="bdays" aria-label="Boating days"></section>
+
+  <section class="card"><h2>Best windows (daylight)</h2><div id="bwindows" class="sub"></div></section>
+
+  <div class="charts">
+    <div class="card"><h2 id="bprobh">Chance of seas over 3 ft</h2><div class="chartbox"><canvas id="b_prob"></canvas></div><p class="sub" id="bprobnote"></p></div>
+    <div class="card"><h2>Wave height ft</h2><div class="chartbox"><canvas id="b_hs"></canvas></div></div>
+    <div class="card"><h2>Wave period s (mean)</h2><div class="chartbox"><canvas id="b_tp"></canvas></div></div>
+    <div class="card"><h2>Wind at the inlet kt</h2><div class="chartbox"><canvas id="b_wind"></canvas></div></div>
+    <div class="card"><h2 id="btideh">Tide ft (MLLW)</h2><div class="chartbox"><canvas id="b_tide"></canvas></div></div>
+  </div>
+
+<style>
+  #bstrip { display:grid; grid-auto-flow: column; grid-auto-columns: minmax(9px, 1fr); gap: 1px; overflow-x: auto; padding-bottom: 4px; }
+  #bstrip .h { height: 44px; border-radius: 2px; cursor: pointer; position: relative; border: 0; padding: 0; min-height: 0; }
+  #bstrip .h.night { opacity: .55; }
+  #bstrip .h.sel { outline: 2px solid #fff; outline-offset: 1px; }
+  #bstrip .p { height: 16px; background: transparent; border-radius: 2px; }
+  .lvl0 { background: #00b38a; } .lvl1 { background: #d9a400; } .lvl2 { background: #f2701f; } .lvl3 { background: #ff2e88; }
+  .stripcol { display:flex; flex-direction: column; gap: 2px; }
+  .stripday { font-size: 12px; color: var(--ink-2); height: 16px; white-space: nowrap; }
+  .key { display:flex; flex-wrap:wrap; gap: 6px 14px; font-size: 13px; margin-top: 8px; }
+  .key span::before { content:""; display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:6px; vertical-align:-2px; background: var(--c); }
+  #bmap { height: 460px; border-radius: 10px; background: #0d0624; }
+  .maprow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom: 10px; }
+  .maprow input[type=range] { flex: 1 1 220px; accent-color: var(--teal); }
+  .grad { height: 10px; border-radius: 5px; flex: 0 0 200px; }
+  .thr { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 14px; }
+  .thr label { display:flex; justify-content: space-between; align-items:center; gap: 8px; font-size: 14px; }
+  .thr input { width: 80px; background: var(--panel-2); color: var(--ink); border:1px solid var(--line); border-radius: 8px; padding: 8px; font: 16px Barlow, system-ui, sans-serif; }
+  .leaflet-container { font: 13px Barlow, system-ui, sans-serif; }
+  .bigv { font-family: Audiowide, sans-serif; font-size: 26px; }
+</style>
+  <section class="card">
+    <h2>Ocean map</h2>
+    <div class="maprow">
+      <select id="mapvar" aria-label="Map variable">
+        <option value="wave_height">Wave height (ft)</option><option value="wave_period">Wave period (s)</option>
+        <option value="wind_kt">Wind (kt)</option><option value="gust_kt">Gusts (kt)</option>
+        <option value="sst">Water temp (°F)</option><option value="current_kt">Current (kt)</option>
+      </select>
+      <input type="range" id="maptime" min="0" max="0" value="0" aria-label="Map time">
+      <span id="maptimel" class="sub"></span>
+    </div>
+    <div class="maprow"><span class="sub" id="mapmin"></span><div class="grad" id="mapgrad"></div><span class="sub" id="mapmax"></span><span class="sub" id="mapsrc"></span></div>
+    <div id="bmap"></div>
+  </section>
+
+  <section class="card">
+    <h2>Wave-model verification vs buoy</h2>
+    <div class="scroll"><table id="bverif"></table></div>
+    <p class="sub" id="bverifnote"></p>
+  </section>
+
+  <section class="card"><h2>NWS marine forecast</h2><div id="bzone" class="sub"></div></section>
+
+  <section class="card">
+    <h2>Your limits</h2>
+    <div class="thr" id="bthr"></div>
+    <p class="sub">The outlook colors come from these limits; they're saved on this device. Defaults come from Dad's rules: 3 ft is the max and under 3 is better, 4 ft is rough, 5-second waves are pretty good, short 2–3 s chop is dicey.
+    Going out on an ebb tide into incoming swell bumps an hour up one level.</p>
+  </section>
+  <p class="sub">Models can't resolve the inlet's shoals and breaking bars, so read this as guidance: look at the inlet before you commit, and check the NWS marine forecast and any Coast Guard notices.
+  Wave models: GFS-Wave 0.16° and 0.25°, ECMWF WAM 9 km and 0.25°, Météo-France MFWAM, DWD GWAM, via Open-Meteo, each with its two previous runs as extra members. Buoys: NDBC/CORMP. Tides: NOAA CO-OPS.</p>
+</main>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
 "use strict";
@@ -669,8 +758,21 @@ $("share").addEventListener("click", async e => {
   setTimeout(() => e.target.textContent = "Copy share link", 2000);
 });
 setInterval(() => { if (S.cur && S.cur.id) loadSaved(S.cur.id); }, 15 * 60 * 1000);
+window.AWX = { S, $, css, esc, valid, r0, r1, r2, avg, sum, compass, runLabel, ago, hourLabel, dayName, shortDate, dateOf, hourOf, addDays, crosshair, jget };
+function showTab(t) {
+  const boat = t === "boat";
+  $("tab-wx").setAttribute("aria-selected", String(!boat)); $("tab-boat").setAttribute("aria-selected", String(boat));
+  $("wxmain").hidden = boat; $("boatmain").hidden = !boat; $("wxcontrols").hidden = boat; $("custom").classList.toggle("on", !boat && $("locsel").value === "__custom");
+  const q = new URLSearchParams(location.search); boat ? q.set("tab", "boat") : q.delete("tab");
+  history.replaceState(null, "", "?" + q);
+  if (boat && window.BOAT) window.BOAT.show();
+  if (!boat && S.D) renderAll();
+}
+$("tab-wx").addEventListener("click", () => showTab("wx"));
+$("tab-boat").addEventListener("click", () => showTab("boat"));
 (async () => {
   await loadMenu();
+  if (new URLSearchParams(location.search).get("tab") === "boat") showTab("boat");
   const p = new URLSearchParams(location.search);
   let saved = null; try { saved = JSON.parse(localStorage.getItem("ambrosia_loc")); } catch (e) {}
   if (p.get("lat") && p.get("lon")) return goCustom(+p.get("lat"), +p.get("lon"), p.get("name") || `${(+p.get("lat")).toFixed(3)}, ${(+p.get("lon")).toFixed(3)}`);
@@ -682,5 +784,6 @@ setInterval(() => { if (S.cur && S.cur.id) loadSaved(S.cur.id); }, 15 * 60 * 100
 })();
 }
 </script>
+<script src="boat.js"></script>
 </body>
 </html>
