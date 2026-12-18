@@ -44,3 +44,14 @@ Edit `locations.json` and commit; the push triggers a rebuild:
 ## Notes
 - Each run adds one data commit. GitHub turns scheduled workflows off after 60 days with no repo activity; those data commits count as activity.
 - The location is set by `LAT`/`LON` at the top of `fetch.py`.
+
+## Local ML correction (home)
+- `train.py` (monthly, `.github/workflows/train.yml`, or Actions → **Train local ML correction** → Run workflow) learns KCOI's errors from about 2 years of history:
+  - **Inputs:** each model's day-1/2/3 forecasts for KCOI, from Open-Meteo's previous-runs archive.
+  - **Truth:** the KCOI observations from IEM.
+  - **Model:** one gradient-boosted model per variable (temperature, dew point, wind) and lead day. Each one predicts a correction to the model mean, using every model's forecast, the spread, wind direction, cloud cover and time of day. The time-of-year terms are only used once there's a full year of data.
+  - **Deploy guard:** each model is tested on the last 90 days, which are held out of training. It's only deployed if it beats the plain model mean there by at least 2%. Results are in `data/ml_report.json`.
+- **Live:** `fetch.py` applies the models to the latest runs for any location with `"ml": true` (only home, since they're trained on KCOI), which gives a "Local ML" line in gold.
+  - **Scoring:** it's scored and weighted like every other source. Until the live archive builds up, it starts from its holdout score.
+  - **Weight cap:** no single source can take more than half the blend.
+- **Tempest (next step):** once your station is reporting, the hourly job will add a rolling correction from KCOI to your backyard on top of this.
