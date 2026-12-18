@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Ambrosia Wx">
 <meta name="theme-color" content="#160b33">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>Ambrosia Wx — Skill-Weighted Model Blend</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -97,6 +98,9 @@
   .card { background: var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
   .card h2 { font-size: 17px; margin: 0 0 10px; color: var(--teal); }
   .sub { color: var(--ink-2); font-size: 13px; }
+  details.alert { background: #2a0f3e; border: 1px solid; border-left-width: 6px; border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; font-size: 14px; }
+  details.alert summary { cursor: pointer; }
+  details.alert p { margin: 8px 0 0; }
   .warn { background: #3a0f2e; border:1px solid var(--pink); color: #ffd0e6; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 14px; }
   .days { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap:12px; margin-bottom:16px; }
   .day { background: linear-gradient(160deg, var(--panel-2), var(--panel)); border:1px solid var(--line); border-top: 3px solid var(--pink); border-radius:12px; padding:14px 16px; }
@@ -113,6 +117,7 @@
   .narr { margin-top: 10px; font-size: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
 </style>
 <main id="wxmain">
+  <div id="wxalerts"></div>
   <div id="warnings"></div>
   <section class="days" id="days" aria-label="Day forecasts"></section>
 
@@ -143,6 +148,7 @@
       <label><input type="radio" name="vwin" value="7" checked> 7-day skill</label>
       <label><input type="radio" name="vwin" value="30"> 30-day skill</label>
       <label><input type="checkbox" id="usetl" checked> Time-lagged HRRR/RRFS in place of latest run</label>
+      <label><input type="checkbox" id="biascorr" checked> Remove each model's recent bias</label>
     </div>
     <div class="scroll"><table id="modeltable"></table></div>
     <p class="sub" id="weightnote"></p>
@@ -170,7 +176,7 @@
     <div class="legend" id="legend"></div>
     <div class="modes"><label><input type="checkbox" id="showlag" checked> Show individual lagged HRRR/RRFS runs (temp &amp; precip)</label>
       <label><input type="checkbox" id="showens" checked> Show GEFS/EPS 10–90% range (temp)</label></div>
-    <div class="sub">White = blend. Solid = latest deterministic run, dashed = time-lagged mean, dotted = ensemble mean. Teal band = min–max of the models in the blend. Turn models on or off in the table above.</div>
+    <div class="sub">White = blend. Model lines are shown after bias removal when that switch is on. Solid = latest deterministic run, dashed = time-lagged mean, dotted = ensemble mean. Teal band = min–max of the models in the blend. Turn models on or off in the table above.</div>
   </section>
   <div class="charts">
     <div class="card"><h2>Temperature °F</h2><div class="chartbox"><canvas id="c_temp"></canvas></div></div>
@@ -199,12 +205,13 @@
 </main>
 
 <main id="boatmain" hidden>
+  <div id="balerts"></div>
   <div id="bwarn"></div>
   <section class="card" id="bnow"><h2>Right now</h2><div class="sub">Loading…</div></section>
 
   <section class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-      <h2>Inlet outlook — next 3 days</h2>
+      <div><h2 id="bouth">New Topsail Inlet outlook — next 3 days</h2><div class="sub" id="boutsub"></div></div>
       <div class="modes" role="radiogroup" aria-label="Point" id="bpoints"></div>
     </div>
     <div id="bstrip"></div>
@@ -237,7 +244,14 @@
   #bmap { height: 460px; border-radius: 10px; background: #0d0624; }
   .maprow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom: 10px; }
   .maprow input[type=range] { flex: 1 1 220px; accent-color: var(--teal); }
-  .grad { height: 10px; border-radius: 5px; flex: 0 0 200px; }
+  .legend2 { display:grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); max-width: 720px; margin: 2px 0 6px; }
+  .legend2 .sw2 { height: 18px; border-right: 1px solid rgba(13,6,36,.6); }
+  .legend2 .sw2:first-child { border-radius: 6px 0 0 6px; } .legend2 .sw2:last-child { border-radius: 0 6px 6px 0; border-right: 0; }
+  .legend2 .tk { font-size: 13px; color: var(--ink); padding-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .legend2 .lim { outline: 2px solid #fff; outline-offset: -2px; }
+  .legend2 .unit { color: var(--ink-2); }
+  .maptip .leaflet-popup-content-wrapper, .maptip .leaflet-popup-tip { background: #1e1042; color: #fff; border: 1px solid #ff2e88; }
+  .maptip .leaflet-popup-content { font: 600 14px Barlow, system-ui, sans-serif; margin: 10px 12px; }
   .thr { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 14px; }
   .thr label { display:flex; justify-content: space-between; align-items:center; gap: 8px; font-size: 14px; }
   .thr input { width: 80px; background: var(--panel-2); color: var(--ink); border:1px solid var(--line); border-radius: 8px; padding: 8px; font: 16px Barlow, system-ui, sans-serif; }
@@ -249,7 +263,7 @@
   .pt-label { background: rgba(13,6,36,.85); color: #fff; border: 0; box-shadow: none; font-weight: 600; }
   .pt-label::before { display: none; }
   .leaflet-control-layers { background: rgba(13,6,36,.9); color: #fff; border-radius: 8px; }
-  @media (max-width: 600px) { #bmap { height: 380px; } .maprow .grad { flex-basis: 120px; } #bdays .temps { gap: 14px; } #bdays .big { font-size: 28px; } }
+  @media (max-width: 600px) { #bmap { height: 380px; } .legend2 .tk { font-size: 11px; } #bdays .temps { gap: 14px; } #bdays .big { font-size: 28px; } }
 </style>
   <section class="card">
     <h2>Ocean map</h2>
@@ -262,7 +276,8 @@
       <input type="range" id="maptime" min="0" max="0" value="0" aria-label="Map time">
       <span id="maptimel" class="sub"></span>
     </div>
-    <div class="maprow"><span class="sub" id="mapmin"></span><div class="grad" id="mapgrad"></div><span class="sub" id="mapmax"></span><span class="sub" id="mapsrc"></span></div>
+    <div id="maplegend" class="legend2" aria-label="Map color key"></div>
+    <div class="sub" id="mapsrc" style="margin-bottom:8px"></div>
     <div id="bmap"></div>
   </section>
 
@@ -297,8 +312,8 @@ const WEIGHT_SOURCE = { temperature_2m: "temperature_2m", dew_point_2m: "dew_poi
   wind_speed_10m: "wind_speed_10m", wind_direction_10m: "wind_speed_10m", wind_gusts_10m: "wind_speed_10m" };
 const KIND = { det: "Latest run", tl: "Time-lagged mean", ens: "Ensemble mean", ml: "Local ML" };
 
-const S = { D: null, mode: "skill", win: "7", useTL: true, lead: 1, enabled: {}, charts: {} };
-try { S.mode = localStorage.getItem("ambrosia_wmode") || "skill"; S.win = localStorage.getItem("ambrosia_vwin") || "7"; S.useTL = localStorage.getItem("ambrosia_tl") !== "0";
+const S = { D: null, mode: "skill", win: "7", useTL: true, biasCorr: true, lead: 1, enabled: {}, charts: {} };
+try { S.mode = localStorage.getItem("ambrosia_wmode") || "skill"; S.win = localStorage.getItem("ambrosia_vwin") || "7"; S.biasCorr = localStorage.getItem("ambrosia_bias") !== "0"; S.useTL = localStorage.getItem("ambrosia_tl") !== "0";
       S.user = JSON.parse(localStorage.getItem("ambrosia_enabled") || "{}"); } catch (e) { S.user = {}; }
 
 const $ = id => document.getElementById(id);
@@ -360,7 +375,24 @@ function normWeights(v, lead) {
 }
 
 // ---------- blend ----------
-const series = (k, v) => src(k).series[v] || [];
+// Bias correction: subtract each model's mean error (same window and lead day as the weights) before blending.
+const BIASVARS = ["temperature_2m", "dew_point_2m", "wind_speed_10m"];
+let _corr = {}, _corrKey = "";
+function biasOf(k, v, lead) {
+  const sc = S.D.verification && S.D.verification.scores && S.D.verification.scores[S.win]; if (!sc) return 0;
+  const s = src(k), key = sc[k] ? k : (s.kind === "tl" ? s.family : null);
+  const x = key && sc[key] && sc[key][v] && (sc[key][v][String(lead)] || sc[key][v]["1"]);
+  return x && x.n >= 48 ? x.bias : 0;
+}
+const series = (k, v) => {
+  const raw = src(k).series[v] || [];
+  if (!S.biasCorr || !BIASVARS.includes(v) || src(k).kind === "ml") return raw;
+  const ck = S.D.generated + S.win + S.biasCorr;
+  if (_corrKey !== ck) { _corr = {}; _corrKey = ck; }
+  const id = k + ":" + v;
+  if (!_corr[id]) _corr[id] = raw.map((x, i) => { if (!valid(x)) return x; const y = x - biasOf(k, v, leadOf(i)); return v === "wind_speed_10m" ? Math.max(0, y) : y; });
+  return _corr[id];
+};
 function wmean(pairs) { let a = 0, b = 0; pairs.forEach(([x, w]) => { if (valid(x)) { a += x * w; b += w; } }); return b ? a / b : null; }
 function blend(v) { const ms = members(); return S.times.map((_, k) => wmean(ms.map(m => [series(m, v)[k], weightFor(v, m, leadOf(k))]))); }
 function spread(v) { const ms = members(); return S.times.map((_, k) => { const xs = ms.map(m => series(m, v)[k]).filter(valid); return xs.length ? [min(xs), max(xs)] : [null, null]; }); }
@@ -578,7 +610,18 @@ function setData(D) {
   S.endIdx = S.times.indexOf(addDays(dateOf(S.times[S.nowIdx]), 3) + "T23:00"); if (S.endIdx < 0) S.endIdx = S.times.length - 1;
   S.enabled = {}; ORDER.forEach(k => { if (src(k)) S.enabled[k] = defaultOn(k); });
   document.title = `Ambrosia Wx — ${D.name}`;
-  renderAll(); loadNWS();
+  renderAll(); loadNWS(); loadWxAlerts(D);
+}
+const ALERT_C = [[/warning/i, "#ff2e88"], [/watch/i, "#ff8a3d"], [/advisory/i, "#ffd23f"]];
+async function loadWxAlerts(D) {
+  $("wxalerts").innerHTML = "";
+  try {
+    const j = await (await fetch(`https://api.weather.gov/alerts/active?point=${D.lat.toFixed(4)},${D.lon.toFixed(4)}`, { headers: { Accept: "application/geo+json" } })).json();
+    if (S.D !== D) return;
+    $("wxalerts").innerHTML = (j.features || []).map(f => { const p = f.properties, c = (ALERT_C.find(([re]) => re.test(p.event)) || [0, "#9a6cf0"])[1];
+      return `<details class="alert" style="border-color:${c}"><summary><b style="color:${c}">${esc(p.event)}</b> · until ${esc(new Date(p.ends || p.expires).toLocaleString("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" }))}<span class="r"> · ${esc(p.senderName || "")}</span></summary>
+        <p>${esc(p.headline || "")}</p><p style="white-space:pre-line">${esc(p.description || "")}</p>${p.instruction ? `<p><b>What to do:</b> ${esc(p.instruction)}</p>` : ""}</details>`; }).join("");
+  } catch (e) { /* outside NWS coverage or offline */ }
 }
 function fail(msg) { $("updated").textContent = ""; $("warnings").innerHTML = `<div class="warn">${msg}</div>`; }
 async function loadMenu() {
@@ -738,6 +781,8 @@ async function loadNWS() {
 
 document.querySelectorAll("input[name=wmode]").forEach(r => { r.checked = r.value === S.mode; r.addEventListener("change", e => { S.mode = e.target.value; try { localStorage.setItem("ambrosia_wmode", S.mode); } catch (x) {} renderAll(); }); });
 $("usetl").checked = S.useTL;
+$("biascorr").checked = S.biasCorr;
+$("biascorr").addEventListener("change", e => { S.biasCorr = e.target.checked; try { localStorage.setItem("ambrosia_bias", S.biasCorr ? "1" : "0"); } catch (x) {} renderAll(); });
 $("usetl").addEventListener("change", e => { S.useTL = e.target.checked; try { localStorage.setItem("ambrosia_tl", S.useTL ? "1" : "0"); } catch (x) {} renderAll(); });
 document.querySelectorAll("input[name=vwin]").forEach(r => { r.checked = r.value === S.win; r.addEventListener("change", e => { S.win = e.target.value; try { localStorage.setItem("ambrosia_vwin", S.win); } catch (x) {} renderAll(); }); });
 document.querySelectorAll("input[name=lead]").forEach(r => r.addEventListener("change", e => { S.lead = +e.target.value; renderVerif(); }));
@@ -796,5 +841,13 @@ $("tab-boat").addEventListener("click", () => showTab("boat"));
 }
 </script>
 <script src="boat.js"></script>
+<script>
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+function offlineNote() { const id = "offnote"; let n = document.getElementById(id);
+  if (navigator.onLine) { if (n) n.remove(); return; }
+  if (!n) { n = document.createElement("div"); n.id = id; n.className = "warn"; n.style.cssText = "position:sticky;top:0;z-index:999;margin:0;border-radius:0";
+    n.textContent = "No signal: showing the last forecast saved on this phone. Check the \"built … ago\" time at the top."; document.body.prepend(n); } }
+addEventListener("online", offlineNote); addEventListener("offline", offlineNote); offlineNote();
+</script>
 </body>
 </html>
