@@ -1,2 +1,5 @@
 requests>=2.31
 eccodes>=2.37
+numpy>=2,<3
+scikit-learn==1.6.1
+joblib>=1.3
