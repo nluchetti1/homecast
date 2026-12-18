@@ -132,6 +132,7 @@ class Loc:
         self.station = d.get("station")  # ICAO, optional
         self.tzname = d.get("tz") or "America/New_York"
         self.ml = bool(d.get("ml"))  # apply the KCOI-trained correction in models/ (home only)
+        self.hidden = bool(d.get("hidden"))  # built for another tab (e.g. inlet wind), not shown in the location menu
         self.tz = ZoneInfo(self.tzname)
 
     @property
@@ -667,9 +668,17 @@ def main():
             log("ok", L.id, {k: ("ok" if "series" in s else s.get("error")) for k, s in out["sources"].items()})
         except Exception as e:
             failures += 1; log("FAILED", L.id, e)
-        if os.path.exists(os.path.join(OUT_DIR, f"{L.id}.json")):
+        if os.path.exists(os.path.join(OUT_DIR, f"{L.id}.json")) and not L.hidden:
             menu.append(dict(id=L.id, name=L.name, lat=L.lat, lon=L.lon))
-    save(os.path.join(OUT_DIR, "locations.json"), dict(generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), locations=menu))
+    marine_menu = []
+    try:
+        import marine
+        marine.OUT_DIR = OUT_DIR
+        marine_menu = marine.main()
+    except Exception as e:
+        log("marine step failed", e)
+    save(os.path.join(OUT_DIR, "locations.json"), dict(generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                                       locations=menu, marine=marine_menu))
     if failures == len(locs):
         sys.exit(1)
 
