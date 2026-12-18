@@ -131,6 +131,7 @@ class Loc:
         self.lat = float(d["lat"]); self.lon = float(d["lon"])
         self.station = d.get("station")  # ICAO, optional
         self.tzname = d.get("tz") or "America/New_York"
+        self.ml = bool(d.get("ml"))  # apply the KCOI-trained correction in models/ (home only)
         self.tz = ZoneInfo(self.tzname)
 
     @property
@@ -536,7 +537,12 @@ def weights(sources, V):
             if not mae:
                 continue
             med = statistics.median(mae.values())
-            W[v][str(d)] = {key: round(1 / max(mae.get(key, med * 1.25), 0.3) ** 2, 4) for key in sources}
+            raw = {key: 1 / max(mae.get(key, med * 1.25), 0.3) ** 2 for key in sources}
+            # no single source may carry more than half the blend (guards against an optimistic score)
+            for key in sorted(raw, key=raw.get, reverse=True):
+                others = sum(x for k2, x in raw.items() if k2 != key)
+                raw[key] = min(raw[key], others)
+            W[v][str(d)] = {key: round(x, 4) for key, x in raw.items()}
     W["overall"] = {}
     for d in LEADS:
         W["overall"][str(d)] = {}
@@ -544,6 +550,64 @@ def weights(sources, V):
             parts = [W[v][str(d)][key] / sum(W[v][str(d)].values()) for v in VERIF_VARS if W[v].get(str(d))]
             W["overall"][str(d)][key] = round(sum(parts) / len(parts), 4) if parts else 1
     return W
+
+
+# ---------------------------------------------------------------- local ML correction
+MODEL_DIR = os.path.join(HERE, "models")
+
+
+def ml_source(L, sources, times, now_key):
+    """Apply models/<var>_d<lead>.joblib (trained by train.py) to the live model forecasts."""
+    try:
+        import joblib, numpy as np
+        from ml_features import ML_MODELS, ML_TARGETS, RAW_VARS, feature_names, build as build_x
+    except Exception as e:
+        log("ML libs unavailable", e); return None
+    if not os.path.isdir(MODEL_DIR):
+        return None
+    frame = {m: {v: sources[m]["series"].get(v) for v in RAW_VARS} for m in ML_MODELS if "series" in sources.get(m, {})}
+    if len(frame) < 3:
+        return None
+    X = build_x(frame, times)
+    names = feature_names()
+    k0 = times.index(now_key) if now_key in times else 0
+    lead = [1 if k - k0 < 36 else 2 if k - k0 < 60 else 3 for k in range(len(times))]
+    series = {v: [None] * len(times) for v in VARS}
+    trained = None
+    for v in ML_TARGETS:
+        mean = X[:, names.index(f"mean:{v}")]
+        for d in (1, 2, 3):
+            p = os.path.join(MODEL_DIR, f"{v}_d{d}.joblib")
+            if not os.path.exists(p):
+                continue
+            b = joblib.load(p)
+            if b["features"] != names:
+                log("ML feature list changed; retrain needed"); return None
+            trained = b["trained_through"]
+            rows = [k for k in range(len(times)) if lead[k] == d and not np.isnan(mean[k])]
+            if not rows:
+                continue
+            pred = mean[rows] + b["model"].predict(X[np.ix_(rows, b["used"])])
+            for k, y in zip(rows, pred):
+                series[v][k] = max(float(y), 0.0) if v == "wind_speed_10m" else float(y)
+    if not any(x is not None for x in series["temperature_2m"]):
+        return None
+    report = load(os.path.join(OUT_DIR, "ml_report.json"), {})
+    return dict(name="Local ML", kind="ml", family="ml", run=sources.get("gfs", {}).get("run"),
+                note=f"KCOI-trained gradient boosting on the model forecasts; trained through {trained} UTC",
+                trained=report.get("trained"), holdout=report.get("scores"), series=series)
+
+
+def seed_ml_scores(V, src):
+    """Until the hourly archive has 24+ matched hours, score Local ML with its training holdout."""
+    if not src or not src.get("holdout"):
+        return
+    for w in V:
+        cur = V[w].setdefault("ml", {})
+        for v, leads in src["holdout"].items():
+            for d, sc in leads.items():
+                if not (cur.get(v) or {}).get(d):
+                    cur.setdefault(v, {})[d] = dict(mae=sc["ml"], bias=sc["ml_bias"], n=sc["n_holdout"], source="training holdout")
 
 
 # ---------------------------------------------------------------- per location
@@ -559,6 +623,10 @@ def build(L, refs_rec, refs_err):
                                  error=refs_err or "outside the REFS CONUS grid or no data")
 
     now_key = L.key(datetime.now(timezone.utc))
+    if L.ml:
+        ml = ml_source(L, sources, times, now_key)
+        if ml:
+            sources["ml"] = ml
     good = {k: s for k, s in sources.items() if "series" in s}
     ap = os.path.join(OUT_DIR, f"archive_{L.id}.json")
     archive = update_archive(L, load(ap, {}), good, times, now_key)
@@ -566,6 +634,8 @@ def build(L, refs_rec, refs_err):
 
     obs, station = fetch_obs(L)
     V = verify(L, good, obs, archive, now_key) if obs else {}
+    if V and "ml" in good:
+        seed_ml_scores(V, good["ml"])
     W = {w: weights(good, V[w]) for w in V} if V else None
 
     for s in sources.values():
