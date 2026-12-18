@@ -195,11 +195,11 @@
 "use strict";
 let TZ = "America/New_York";
 const FAMILY = ["hrrr","rrfs","nbm","gfs","ecmwf","aifs","icon","gem"];
-const ORDER = ["hrrr","hrrr_tl","rrfs","rrfs_tl","nbm","gfs","ecmwf","aifs","icon","gem","refs","gefs","eps"];
+const ORDER = ["ml","hrrr","hrrr_tl","rrfs","rrfs_tl","nbm","gfs","ecmwf","aifs","icon","gem","refs","gefs","eps"];
 const VERIF = [{ v: "temperature_2m", name: "Temp", unit: "°F" }, { v: "dew_point_2m", name: "Dew pt", unit: "°F" }, { v: "wind_speed_10m", name: "Wind", unit: "mph" }];
 const WEIGHT_SOURCE = { temperature_2m: "temperature_2m", dew_point_2m: "dew_point_2m", relative_humidity_2m: "dew_point_2m",
   wind_speed_10m: "wind_speed_10m", wind_direction_10m: "wind_speed_10m", wind_gusts_10m: "wind_speed_10m" };
-const KIND = { det: "Latest run", tl: "Time-lagged mean", ens: "Ensemble mean" };
+const KIND = { det: "Latest run", tl: "Time-lagged mean", ens: "Ensemble mean", ml: "Local ML" };
 
 const S = { D: null, mode: "skill", win: "7", useTL: true, lead: 1, enabled: {}, charts: {} };
 try { S.mode = localStorage.getItem("ambrosia_wmode") || "skill"; S.win = localStorage.getItem("ambrosia_vwin") || "7"; S.useTL = localStorage.getItem("ambrosia_tl") !== "0";
@@ -231,7 +231,7 @@ const ago = iso => { const h = (Date.now() - new Date(iso).getTime()) / 3.6e6; r
 // ---------- source helpers ----------
 const src = k => S.D.sources[k];
 const has = k => src(k) && src(k).series;
-const colorOf = k => css("--s" + (FAMILY.indexOf(src(k).family) + 1));
+const colorOf = k => src(k).family === "ml" ? "#ffd23f" : css("--s" + (FAMILY.indexOf(src(k).family) + 1));
 function defaultOn(k) {
   if (k in S.user) return S.user[k];
   return true;
@@ -344,12 +344,13 @@ function renderDays() {
 function swatch(k) { const s = src(k); return `<span class="sw ${s.kind}" style="border-top-color:${colorOf(k)}"></span>`; }
 function runText(k) {
   const s = src(k);
+  if (s.kind === "ml") return s.trained ? `trained ${runLabel(s.trained).split(" ").slice(1).join(" ")} · on latest runs` : "on latest runs";
   if (s.kind === "tl" && s.members) return s.members.map(m => runLabel(m.run).split(" ")[0]).join(", ") + " " + runLabel(s.members[0].run).split(" ").slice(1).join(" ");
   return runLabel(s.run);
 }
 function renderModelTable() {
   const wt = [1, 2, 3].map(L => normWeights("temperature_2m", L)), ww = normWeights("wind_speed_10m", 1);
-  const groups = [["Deterministic", ORDER.filter(k => src(k) && src(k).kind === "det")], ["Time-lagged", ORDER.filter(k => src(k) && src(k).kind === "tl")], ["Ensembles", ORDER.filter(k => src(k) && src(k).kind === "ens")]];
+  const groups = [["Local ML (KCOI-trained)", ORDER.filter(k => src(k) && src(k).kind === "ml")], ["Deterministic", ORDER.filter(k => src(k) && src(k).kind === "det")], ["Time-lagged", ORDER.filter(k => src(k) && src(k).kind === "tl")], ["Ensembles", ORDER.filter(k => src(k) && src(k).kind === "ens")]];
   const cell = (w, k) => valid(w[k]) ? `${r0(w[k] * 100)}%<span class="wbar" style="width:${Math.round(w[k] * 80)}px"></span>` : "–";
   let rows = "";
   groups.forEach(([g, ks]) => {
@@ -357,7 +358,7 @@ function renderModelTable() {
     rows += `<tr class="grp"><td colspan="8">${g}</td></tr>`;
     ks.forEach(k => {
       const s = src(k), ok = has(k), replaced = ok && S.enabled[k] && !inBlend(k);
-      const what = s.kind === "tl" ? `${s.n_members} runs` : s.kind === "ens" ? (s.n_members ? `${s.n_members} members` : "weighted mean") : "";
+      const what = s.kind === "tl" ? `${s.n_members} runs` : s.kind === "ens" ? (s.n_members ? `${s.n_members} members` : "weighted mean") : s.kind === "ml" ? "temp, dew pt, wind" : "";
       rows += `<tr><td><label><input type="checkbox" data-k="${k}" ${S.enabled[k] ? "checked" : ""} ${ok ? "" : "disabled"}> ${swatch(k)}${esc(s.name)}</label> <span class="r">${what}</span></td>
         <td class="l">${ok ? runText(k) : `<span class="bad" title="${esc(s.error || "")}">unavailable</span>`}</td>
         <td class="r">${s.run ? ago(s.run) : ""}</td>
@@ -369,7 +370,7 @@ function renderModelTable() {
     S.enabled[e.target.dataset.k] = e.target.checked; S.user[e.target.dataset.k] = e.target.checked;
     try { localStorage.setItem("ambrosia_enabled", JSON.stringify(S.user)); } catch (x) {} renderAll(); }));
   $("weightnote").textContent = S.mode === "skill" && S.D.weights && S.D.weights[S.win]
-    ? `Weights ∝ 1 / MAE² over the last ${S.win} days, set separately for temperature, dew point (also humidity) and wind (also gusts, direction); cloud, rain, PoP and CAPE use each model's average of the three. Day-1 weights cover the first 36 h, day-2 36–60 h, day-3 beyond. Time-lagged means use their parent model's scores. Ensemble means and REFS are scored from forecasts this site archives each hour, so until a day of matched hours builds up they get about two-thirds of a typical model's weight. A model missing a lead borrows its shorter-lead error plus 25% per day.`
+    ? `Weights ∝ 1 / MAE² over the last ${S.win} days, set separately for temperature, dew point (also humidity) and wind (also gusts, direction); cloud, rain, PoP and CAPE use each model's average of the three. Day-1 weights cover the first 36 h, day-2 36–60 h, day-3 beyond. Time-lagged means use their parent model's scores. Local ML starts from its training-holdout score. Ensemble means and REFS are scored from forecasts this site archives each hour, so until a day of matched hours builds up they get about two-thirds of a typical model's weight. A model missing a lead borrows its shorter-lead error plus 25% per day.`
     : S.mode === "skill" ? "No verification in the data file yet, so every model counts the same." : "Equal weights: every model counts the same at every hour.";
 }
 
@@ -382,10 +383,10 @@ function renderVerif() {
   VERIF.forEach(x => { let b = null; keys.forEach(k => { const s = V.scores[k][x.v] && V.scores[k][x.v][L]; if (s && (!b || s.mae < b.mae)) b = { mae: s.mae, k }; }); best[x.v] = b && b.k; });
   const rows = keys.map(k => `<tr><td>${swatch(k)}${esc(src(k).name)}</td>` + VERIF.map(x => {
       const s = V.scores[k][x.v] && V.scores[k][x.v][L];
-      return s ? `<td class="${best[x.v] === k ? "best" : ""}">${r1(s.mae)}</td><td class="r">${s.bias >= 0 ? "+" : ""}${r1(s.bias)}</td>` : `<td>–</td><td></td>`; }).join("") +
+      return s ? `<td class="${best[x.v] === k ? "best" : ""}">${r1(s.mae)}${s.source ? "*" : ""}</td><td class="r">${s.bias >= 0 ? "+" : ""}${r1(s.bias)}</td>` : `<td>–</td><td></td>`; }).join("") +
     `<td class="r">${(V.scores[k].temperature_2m && V.scores[k].temperature_2m[L] && V.scores[k].temperature_2m[L].n) || "–"}</td></tr>`).join("");
   $("veriftable").innerHTML = `<thead><tr><th>Model</th>${VERIF.map(x => `<th>${x.name} MAE ${x.unit}</th><th>bias</th>`).join("")}<th>hrs</th></tr></thead><tbody>${rows}</tbody>`;
-  $("verifnote").textContent = `Forecasts issued ${S.lead} day${S.lead > 1 ? "s" : ""} before each verifying hour, scored against ${V.station} (${V.n_obs} hourly obs in the last ${S.win} days). Deterministic models come from Open-Meteo's previous-runs archive. Ensemble means, REFS and time-lagged means come from this site's own hourly archive, so they fill in over the first ${S.win === "30" ? "month" : "week"}. Gold = lowest error. Bias = model − observed. "–" = beyond that model's range or under 24 matched hours.`;
+  $("verifnote").textContent = `Forecasts issued ${S.lead} day${S.lead > 1 ? "s" : ""} before each verifying hour, scored against ${V.station} (${V.n_obs} hourly obs in the last ${S.win} days). Deterministic models come from Open-Meteo's previous-runs archive. Ensemble means, REFS and time-lagged means come from this site's own hourly archive, so they fill in over the first ${S.win === "30" ? "month" : "week"}. Gold = lowest error. Bias = model − observed. * = Local ML scored on its training holdout (the last 90 days, kept out of training) until the live archive has a day of matched hours. "–" = beyond that model's range or under 24 matched hours.`;
 }
 
 function renderLegend() {
@@ -397,7 +398,7 @@ const crosshair = { id: "crosshair", afterDatasetsDraw(c) {
   const a = c.tooltip && c.tooltip.getActiveElements(); if (!a || !a.length) return;
   const x = a[0].element.x, { top, bottom } = c.chartArea, ctx = c.ctx;
   ctx.save(); ctx.strokeStyle = "#ff2e88"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.restore(); } };
-const DASH = { det: [], tl: [7, 4], ens: [2, 3] };
+const DASH = { det: [], tl: [7, 4], ens: [2, 3], ml: [] };
 function lineChart(id, v, o = {}) {
   if (!window.Chart) return;
   const sl = a => a.slice(S.nowIdx, S.endIdx + 1), xf = o.cum ? cumulative : (a => a), ds = [];
