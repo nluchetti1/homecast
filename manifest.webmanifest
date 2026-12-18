@@ -1,0 +1,11 @@
+{
+  "name": "Ambrosia Wx",
+  "short_name": "Ambrosia Wx",
+  "description": "Skill-weighted multi-model forecast and New Topsail Inlet boating outlook",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d0624",
+  "theme_color": "#160b33",
+  "icons": [{ "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }]
+}

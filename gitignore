@@ -1,0 +1,8 @@
+# Published outputs are rebuilt every hour and deployed straight to Pages; only state the job needs next time is committed.
+data/*.json
+!data/archive_*.json
+!data/refs_cache.json
+!data/tempest_*.json
+!data/marine_grid_*.json
+!data/ml_report.json
+__pycache__/
