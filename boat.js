@@ -11,6 +11,34 @@ const B = { M: null, W: null, G: null, id: null, pt: "inlet", sel: null, charts:
 const fmtKeyFor = tz => { const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
   return d => { const p = Object.fromEntries(f.formatToParts(d).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:00`; }; };
 const ft1 = v => valid(v) ? v.toFixed(1) : "–";
+function sunTimes(d, lat, lon) {
+  const rad = Math.PI / 180, sin = x => Math.sin(x * rad), cos = x => Math.cos(x * rad);
+  const jdNoon = Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10), 12) / 864e5 + 2440587.5;
+  const n = Math.round(jdNoon - 2451545.0 + 0.0008), Js = n - lon / 360;
+  const M = (357.5291 + 0.98560028 * Js) % 360, C = 1.9148 * sin(M) + 0.02 * sin(2 * M) + 0.0003 * sin(3 * M);
+  const lam = (M + C + 180 + 102.9372) % 360, Jt = 2451545.0 + Js + 0.0053 * sin(M) - 0.0069 * sin(2 * lam);
+  const dec = Math.asin(sin(lam) * sin(23.44)) / rad;
+  const cw = (sin(-0.833) - sin(lat) * sin(dec)) / (cos(lat) * cos(dec));
+  if (cw > 1 || cw < -1) return null;
+  const w = Math.acos(cw) / rad, ms = J => new Date((J - 2440587.5) * 864e5);
+  return { rise: ms(Jt - w / 360), set: ms(Jt + w / 360) };
+}
+const tKey = d => fmtKeyFor(B.M.tz)(d);
+const hm = d => d.toLocaleTimeString("en-US", { timeZone: B.M.tz, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" AM", "a").replace(" PM", "p");
+function sunFor(date) {
+  B.sun = B.sun || {};
+  if (!B.sun[date]) { const p = B.M.points.inlet || Object.values(B.M.points)[0], s = sunTimes(date, p.lat, p.lon);
+    B.sun[date] = s ? { rise: s.rise, set: s.set, riseKey: tKey(new Date(s.rise.getTime() + 30 * 60e3)), setKey: tKey(s.set) } : null; }
+  return B.sun[date];
+}
+// NWS alerts -> minimum outlook level for the hours they cover
+const ALERT_LVL = [[/gale|storm|hurricane|special marine warning|hazardous seas warning|tsunami/i, 3], [/small craft|hazardous seas watch|rough bar|dense fog|brisk wind/i, 2], [/marine weather statement|low water/i, 1]];
+function alertLevel(time) {
+  let lvl = 0, why = null;
+  (B.alerts || []).forEach(a => { const p = a.properties, on = tKey(new Date(p.onset || p.effective)), off = tKey(new Date(p.ends || p.expires));
+    if (time >= on && time < off) ALERT_LVL.forEach(([re, l]) => { if (re.test(p.event) && l > lvl) { lvl = l; why = p.event; } }); });
+  return { lvl, why };
+}
 function thresholds() {
   let t = Object.assign({}, B.M.thresholds);
   try { Object.assign(t, JSON.parse(localStorage.getItem("ambrosia_boat_thr") || "{}")); } catch (e) {}
@@ -24,10 +52,18 @@ function wWeight(v, key, lead) {
   const w = W && W[v] && W[v][String(lead)];
   return A.S.mode === "skill" && w && valid(w[key]) ? w[key] : 1;
 }
+// Wave bias vs the buoy (same window as the weights); applied to every run of a model when the switch is on.
+function wBias(key, v, lead) {
+  if (!A.S.biasCorr) return 0;
+  const sc = B.M.verification && B.M.verification.scores && B.M.verification.scores[A.S.win];
+  const x = sc && sc[key] && sc[key][v] && (sc[key][v][String(lead)] || sc[key][v]["1"]);
+  return x && x.n >= 48 ? x.bias : 0;
+}
+const corrV = (key, v, k, x) => { if (!valid(x) || (v !== "wave_height" && v !== "wave_period")) return x; const y = x - wBias(key, v, leadOf(k)); return Math.max(v === "wave_height" ? 0 : 1, y); };
 const models = pt => Object.entries(B.M.points[pt].models).filter(([k, m]) => m.series);
 function blend(pt, v) {
   const ms = models(pt), wv = v === "wave_period" ? "wave_period" : "wave_height";
-  return B.M.times.map((_, k) => { let a = 0, b = 0; ms.forEach(([key, m]) => { const x = m.series[v][k]; if (valid(x)) { const w = wWeight(wv, key, leadOf(k)); a += w * x; b += w; } }); return b ? a / b : null; });
+  return B.M.times.map((_, k) => { let a = 0, b = 0; ms.forEach(([key, m]) => { const x = corrV(key, v, k, m.series[v][k]); if (valid(x)) { const w = wWeight(wv, key, leadOf(k)); a += w * x; b += w; } }); return b ? a / b : null; });
 }
 function blendDir(pt) {
   const ms = models(pt);
@@ -37,9 +73,9 @@ function blendDir(pt) {
 }
 function members(pt, v) {   // every model's latest run plus its previous runs
   const out = B.M.times.map(() => []);
-  models(pt).forEach(([, m]) => {
-    B.M.times.forEach((_, k) => { const x = m.series[v][k]; if (valid(x)) out[k].push(x); });
-    Object.values(m.lagged || {}).forEach(l => B.M.times.forEach((_, k) => { const x = (l[v] || [])[k]; if (valid(x)) out[k].push(x); }));
+  models(pt).forEach(([key, m]) => {
+    B.M.times.forEach((_, k) => { const x = corrV(key, v, k, m.series[v][k]); if (valid(x)) out[k].push(x); });
+    Object.values(m.lagged || {}).forEach(l => B.M.times.forEach((_, k) => { const x = corrV(key, v, k, (l[v] || [])[k]); if (valid(x)) out[k].push(x); }));
   });
   return out;
 }
@@ -72,7 +108,7 @@ function phase(tide) { return tide.map((v, k) => { const n = tide[k + 1], p = ti
   if (!valid(v)) return null; if (valid(n)) return n < v ? "ebb" : "flood"; if (valid(p)) return v < p ? "ebb" : "flood"; return null; }); }
 
 // ---------- rating ----------
-function rate(k, H, T, Wk, G, dir, ph) {
+function rate(k, H, T, Wk, G, dir, ph, wwH, wwT, time) {
   const t = thresholds(); let lvl = 0; const why = [];
   if (!valid(H)) return { lvl: null, why: ["no wave data"] };
   if (H >= t.wave_good) { lvl = 1; }
@@ -88,16 +124,21 @@ function rate(k, H, T, Wk, G, dir, ph) {
     else if (Wk >= t.wind_caution - 5) { lvl = Math.max(lvl, 1); }
     if (valid(G) && G >= t.wind_nogo + 5) { lvl = Math.max(lvl, 2); why.push(`gusts ${r0(G)} kt`); }
   }
+  if (valid(wwH) && valid(wwT) && wwT <= 4 && wwH >= 1.5) { lvl = Math.max(lvl, wwH >= 2.5 ? 2 : 1); why.push(`short-period wind chop ${ft1(wwH)} ft at ${r0(wwT)} s`); }
   const on = B.M.onshore_from || [45, 225];
   if (ph === "ebb" && valid(dir) && dir >= on[0] && dir <= on[1] && H >= 2 && lvl < 3) { lvl += 1; why.push("ebb tide against incoming swell"); }
+  const al = time ? alertLevel(time) : { lvl: 0 };
+  if (al.lvl > lvl) { lvl = al.lvl; why.push(`NWS ${al.why} in effect`); } else if (al.lvl) why.push(`NWS ${al.why} in effect`);
   return { lvl, why };
 }
-function isDay(t) { const h = hourOf(t); return h >= 7 && h <= 18; }
+function isDay(t) { const s = sunFor(dateOf(t)); if (!s) { const h = hourOf(t); return h >= 7 && h <= 18; } return t >= s.riseKey && t <= s.setKey; }
 
 // ---------- compute everything for the selected point ----------
 function compute() {
   const pt = B.pt, t = thresholds();
   const H = blend(pt, "wave_height"), T = blend(pt, "wave_period"), D = blendDir(pt);
+  const rawMean = v => B.M.times.map((_, k) => { const xs = models(pt).map(([, m]) => m.series[v] && m.series[v][k]).filter(valid); return xs.length ? avg(xs) : null; });
+  const WWH = rawMean("wind_wave_height"), WWT = rawMean("wind_wave_period");
   const mem = members(pt, "wave_height"), memT = members(pt, "wave_period");
   const wind = windSeries() || { speed: [], gust: [], dir: [], mem: [] };
   const tide = tideAt(B.M.tide), ph = phase(tide);
@@ -105,11 +146,11 @@ function compute() {
     const m = mem[k], n = m.length, over = m.filter(x => x > t.wave_max).length, rough = m.filter(x => x >= t.wave_rough).length;
     const shortT = memT[k].filter(x => x < t.period_good).length;
     const wm = wind.mem[k] || [], windy = wm.filter(x => x >= t.wind_caution).length;
-    const r = rate(k, H[k], T[k], wind.speed[k], wind.gust[k], D[k], ph[k]);
+    const r = rate(k, H[k], T[k], wind.speed[k], wind.gust[k], D[k], ph[k], WWH[k], WWT[k], time);
     return { time, k, H: H[k], T: T[k], dir: D[k], lo: n ? Math.min(...m) : null, hi: n ? Math.max(...m) : null, n, over, rough,
              pOver: n ? over / n : null, pRough: n ? rough / n : null, pShort: memT[k].length ? shortT / memT[k].length : null,
              W: wind.speed[k], G: wind.gust[k], wdir: wind.dir[k], pWindy: wm.length ? windy / wm.length : null, nw: wm.length,
-             tide: tide[k], ph: ph[k], ...r };
+             tide: tide[k], ph: ph[k], wwH: WWH[k], wwT: WWT[k], ...r };
   });
   return rows;
 }
@@ -129,6 +170,13 @@ function renderNow() {
     (zone ? item(`NWS ${esc(B.M.zone.zone)}`, `${esc(zone.name)}: ${esc(zone.text)}`) : "") + `</div>`;
 }
 
+function renderOutHead() {
+  const p = B.M.points[B.pt];
+  $("bouth").textContent = `${p.name} — next 3 days`;
+  $("boutsub").textContent = B.pt === "inlet"
+    ? `The ebb-tide bar just off the mouth of New Topsail Inlet, between the south end of Topsail Beach and Lea-Hutaff Island (${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}). Switch to 2 or 5 mi out for conditions once you're through.`
+    : `${p.name} on a 140° heading straight offshore (${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}).`;
+}
 function renderPoints() {
   $("bpoints").innerHTML = B.M.points ? Object.entries(B.M.points).map(([id, p]) => `<label><input type="radio" name="bpt" value="${esc(id)}" ${id === B.pt ? "checked" : ""}> ${esc(p.name)}</label>`).join("") : "";
   $("bpoints").querySelectorAll("input").forEach(r => r.addEventListener("change", e => { B.pt = e.target.value; renderAll(); }));
@@ -153,7 +201,7 @@ function renderDetail(r) {
   if (!r) return;
   const t = thresholds();
   $("bdetail").innerHTML = `<b>${hourLabel(r.time)} · ${r.lvl === null ? "no data" : LVL[r.lvl]}</b> — seas ${ft1(r.H)} ft (runs ${ft1(r.lo)}–${ft1(r.hi)}) from ${compass(r.dir)},
-    ${valid(r.T) ? r0(r.T) + " s" : "–"} period · wind ${compass(r.wdir)} ${r0(r.W)} kt${valid(r.G) ? `, gusts ${r0(r.G)}` : ""} · tide ${r.ph || "–"}.
+    ${valid(r.T) ? r0(r.T) + " s" : "–"} period${valid(r.wwH) ? ` (wind chop ${ft1(r.wwH)} ft at ${r0(r.wwT)} s)` : ""} · wind ${compass(r.wdir)} ${r0(r.W)} kt${valid(r.G) ? `, gusts ${r0(r.G)}` : ""} · tide ${r.ph || "–"}.
     Of ${r.n} model runs, <b>${r.over}</b> show over ${t.wave_max} ft and <b>${r.rough}</b> show ${t.wave_rough} ft or more.
     ${r.why.length ? "Why: " + r.why.join("; ") + "." : ""}`;
 }
@@ -167,7 +215,8 @@ function renderDays(rows) {
     const wmax = Math.max(...rs.map(r => r.W).filter(valid)), gmax = Math.max(...rs.map(r => r.G).filter(valid));
     const tmin = Math.min(...rs.map(r => r.T).filter(valid)), worst = Math.max(...rs.map(r => r.lvl).filter(valid)), best = Math.min(...rs.map(r => r.lvl).filter(valid));
     const hilo = (B.M.tide.hilo || []).filter(x => x.t.slice(0, 10) === d).map(x => `<span style="white-space:nowrap">${x.type === "H" ? "High" : "Low"} ${new Date(x.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>`).join(" · ");
-    return `<article class="day" style="border-top-color:${LVLC[best] || "#888"}"><div class="name">${off === 0 ? "Today" : dayName(d)}</div><div class="date">${shortDate(d)} · daylight 7a–7p</div>
+    const sn = sunFor(d);
+    return `<article class="day" style="border-top-color:${LVLC[best] || "#888"}"><div class="name">${off === 0 ? "Today" : dayName(d)}</div><div class="date">${shortDate(d)} · daylight ${sn ? hm(sn.rise) + "–" + hm(sn.set) : "7a–7p"}</div>
       <div class="temps"><div><div class="lbl">Max seas</div><div class="big" style="color:${LVLC[worst]}">${ft1(mx)} ft</div></div>
       <div><div class="lbl">Chance over ${t.wave_max} ft</div><div class="big">${isFinite(pmax) ? Math.round(pmax * 100) : "–"}%</div></div></div>
       <div class="kv"><span>Best hour</span><span>${LVL[best] || "–"}</span><span>Shortest period</span><span>${isFinite(tmin) ? r0(tmin) + " s" : "–"}</span>
@@ -219,14 +268,14 @@ function renderCharts(rows) {
   const obsH = rs.map(r => buoy.recent && buoy.recent[r.time] ? buoy.recent[r.time].wvht : null);
   const ds = [{ label: "_lo", data: rs.map(r => r.lo), borderWidth: 0, pointRadius: 0, fill: false },
               { label: "_hi", data: rs.map(r => r.hi), borderWidth: 0, pointRadius: 0, backgroundColor: "rgba(0,229,200,.12)", fill: "-1" }];
-  models(pt).forEach(([k, m]) => ds.push({ label: m.name, data: m.series.wave_height.slice(from, to + 1), borderColor: WCOL[k], borderWidth: 1.3, pointRadius: 0, tension: .25 }));
+  models(pt).forEach(([k, m]) => ds.push({ label: m.name, data: m.series.wave_height.slice(from, to + 1).map((x, i) => corrV(k, "wave_height", from + i, x)), borderColor: WCOL[k], borderWidth: 1.3, pointRadius: 0, tension: .25 }));
   ds.push({ label: "Blend", data: rs.map(r => r.H), borderColor: "#fff", borderWidth: 3, pointRadius: 0, tension: .25 });
   ds.push({ label: `Buoy ${buoy.id || ""}`, data: obsH, borderColor: "#ffd23f", backgroundColor: "#ffd23f", showLine: false, pointRadius: 2.5 });
   ds.push(hline(t.wave_max, "max", "#d9a400", n), hline(t.wave_rough, "rough", "#ff2e88", n));
   chart("b_hs", labels, ds, { fmt: y => y.toFixed(1) + " ft" });
   // period
   const obsT = rs.map(r => buoy.recent && buoy.recent[r.time] ? buoy.recent[r.time].apd : null);
-  const dp = models(pt).map(([k, m]) => ({ label: m.name, data: m.series.wave_period.slice(from, to + 1), borderColor: WCOL[k], borderWidth: 1.3, pointRadius: 0, tension: .25 }));
+  const dp = models(pt).map(([k, m]) => ({ label: m.name, data: m.series.wave_period.slice(from, to + 1).map((x, i) => corrV(k, "wave_period", from + i, x)), borderColor: WCOL[k], borderWidth: 1.3, pointRadius: 0, tension: .25 }));
   dp.push({ label: "Blend", data: rs.map(r => r.T), borderColor: "#fff", borderWidth: 3, pointRadius: 0 });
   dp.push({ label: `Buoy avg period`, data: obsT, borderColor: "#ffd23f", backgroundColor: "#ffd23f", showLine: false, pointRadius: 2.5 });
   dp.push(hline(t.period_good, "good", "#00b38a", n), hline(t.period_dicey, "dicey", "#ff2e88", n));
@@ -259,7 +308,7 @@ function renderVerif() {
         <td class="${best.wave_height === k ? "best" : ""}">${h ? h.mae.toFixed(2) : "–"}</td><td class="r">${h ? (h.bias >= 0 ? "+" : "") + h.bias.toFixed(2) : ""}</td>
         <td class="${best.wave_period === k ? "best" : ""}">${p ? p.mae.toFixed(1) : "–"}</td><td class="r">${p ? (p.bias >= 0 ? "+" : "") + p.bias.toFixed(1) : ""}</td>
         <td class="r">${h ? h.n : "–"}</td><td>${valid(wh[k]) ? r0(100 * wh[k]) + "%" : "–"}</td></tr>`; }).join("") + "</tbody>";
-  $("bverifnote").textContent = `Each model's forecast from ${L} day${L === "1" ? "" : "s"} earlier, checked against NDBC buoy ${B.M.verification.buoy} (Masonboro Inlet, the nearest nearshore wave buoy, about 25 km SW of the inlet) over the last ${A.S.win} days. Height is significant wave height; period compares each model's mean period with the buoy's average period. The blend on this tab uses these scores the same way the weather tab does (1/MAE², set by lead day, no model over half). The 7/30-day and equal-weight switches on the Weather tab apply here too.`;
+  $("bverifnote").textContent = `Each model's forecast from ${L} day${L === "1" ? "" : "s"} earlier, checked against NDBC buoy ${B.M.verification.buoy} (Masonboro Inlet, the nearest nearshore wave buoy, about 25 km SW of the inlet) over the last ${A.S.win} days. Height is significant wave height; period compares each model's mean period with the buoy's average period. The blend on this tab uses these scores the same way the weather tab does (1/MAE², set by lead day, no model over half). The 7/30-day, equal-weight and bias-removal switches on the Weather tab apply here too.`;
 }
 
 function renderZone() {
@@ -277,18 +326,22 @@ function renderThresholds() {
 }
 
 // ---------- map ----------
-const RAMPS = {
-  wave_height: { min: 0, max: 8, stops: ["#0d0624", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff2e88"], unit: "ft", dir: "wave_direction" },
-  wave_period: { min: 2, max: 14, stops: ["#ff2e88", "#ffd23f", "#00e5c8", "#1fa2e0", "#3d1a7a"], unit: "s", dir: "wave_direction" },
-  wind_kt: { min: 0, max: 30, stops: ["#0d0624", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff2e88"], unit: "kt", dir: "wind_dir" },
-  gust_kt: { min: 0, max: 40, stops: ["#0d0624", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff2e88"], unit: "kt", dir: "wind_dir" },
-  sst: { min: 45, max: 85, stops: ["#3d1a7a", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff8a3d"], unit: "°F" },
-  current_kt: { min: 0, max: 2, stops: ["#0d0624", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff2e88"], unit: "kt", dir: "current_dir", to: true },
+// Discrete color classes, so a color reads as a value range. `lim` marks the class that starts at Dad's limit.
+const SEQ7 = ["#16346b", "#1f6fb8", "#14a3a8", "#3ccf7a", "#ffd23f", "#ff8a3d", "#ff2e88", "#b3176b"];
+const CLASSES = {
+  wave_height: { edges: [0, 1, 2, 3, 4, 5, 6, 8], unit: "ft", colors: SEQ7, dir: "wave_direction", limKey: "wave_max" },
+  wave_period: { edges: [0, 3, 4, 5, 6, 8, 10, 12], unit: "s", colors: ["#b3176b", "#ff2e88", "#ff8a3d", "#ffd23f", "#3ccf7a", "#14a3a8", "#1f6fb8", "#16346b"], dir: "wave_direction", limKey: "period_good" },
+  wind_kt: { edges: [0, 5, 10, 15, 20, 25, 30, 35], unit: "kt", colors: SEQ7, dir: "wind_dir", limKey: "wind_caution" },
+  gust_kt: { edges: [0, 10, 15, 20, 25, 30, 35, 40], unit: "kt", colors: SEQ7, dir: "wind_dir", limKey: "wind_nogo" },
+  sst: { edges: [40, 50, 55, 60, 65, 70, 75, 80], unit: "°F", colors: ["#3d1a7a", "#16346b", "#1f6fb8", "#14a3a8", "#3ccf7a", "#ffd23f", "#ff8a3d", "#ff2e88"] },
+  current_kt: { edges: [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3], unit: "kt", colors: SEQ7, dir: "current_dir", to: true },
 };
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-function rampColor(r, v) {
-  const f = Math.max(0, Math.min(1, (v - r.min) / (r.max - r.min))) * (r.stops.length - 1), i = Math.min(Math.floor(f), r.stops.length - 2), u = f - i;
-  const a = hex(r.stops[i]), b = hex(r.stops[i + 1]); return a.map((x, j) => Math.round(x + (b[j] - x) * u));
+function classOf(c, v) { let i = 0; while (i + 1 < c.edges.length && v >= c.edges[i + 1]) i++; return i; }
+function renderLegend(v) {
+  const c = CLASSES[v], t = thresholds(), lim = c.limKey ? t[c.limKey] : null;
+  $("maplegend").innerHTML = c.edges.map((e, i) => `<div><div class="sw2 ${lim !== null && e === lim ? "lim" : ""}" style="background:${c.colors[i]}" title="${e}${i + 1 < c.edges.length ? "–" + c.edges[i + 1] : "+"} ${c.unit}"></div>
+    <div class="tk">${i + 1 < c.edges.length ? e : `${e}+ <span class="unit">${c.unit}</span>`}</div></div>`).join("");
 }
 function sample(vals, ix, iy, nx, ny, cell) {   // bilinear on the grid, ignoring land (null) corners
   const x0 = Math.floor(ix), y0 = Math.floor(iy), fx = ix - x0, fy = iy - y0; let a = 0, w = 0;
@@ -301,18 +354,17 @@ function drawMap() {
   const v = $("mapvar").value, ti = +$("maptime").value;
   $("maptimel").textContent = G.times[ti] ? hourLabel(G.times[ti]) : "";
   if (B.overlay) { B.map.removeLayer(B.overlay); B.overlay = null; }
-  if (v === "none") { $("mapmin").textContent = $("mapmax").textContent = $("mapsrc").textContent = ""; $("mapgrad").style.background = "none"; return; }
-  const r = RAMPS[v], vals = G.fields[v] && G.fields[v][ti];
-  $("mapmin").textContent = `${r.min} ${r.unit}`; $("mapmax").textContent = `${r.max}+ ${r.unit}`;
-  $("mapgrad").style.background = `linear-gradient(90deg, ${r.stops.join(",")})`;
-  $("mapsrc").textContent = (v === "wind_kt" || v === "gust_kt") ? G.models.wind : G.models.ocean;
+  if (v === "none") { $("maplegend").innerHTML = ""; $("mapsrc").textContent = "Tap the map for a value."; return; }
+  const r = CLASSES[v], vals = G.fields[v] && G.fields[v][ti];
+  renderLegend(v);
+  $("mapsrc").textContent = `${(v === "wind_kt" || v === "gust_kt") ? G.models.wind : G.models.ocean}. White outline = your limit. Tap the map for the exact value.`;
   const lats = [...new Set(G.lat)].sort((a, b) => b - a), lons = [...new Set(G.lon)].sort((a, b) => a - b), nx = lons.length, ny = lats.length;
   const idx = new Map(G.lat.map((la, i) => [la + "," + G.lon[i], i])), cell = (x, y) => idx.get(lats[y] + "," + lons[x]);
   const px = 48, W = nx * px, H = ny * px, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d"), img = ctx.createImageData(W, H);
   if (vals) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const val = sample(vals, x / px - 0.5, y / px - 0.5, nx, ny, cell); if (!valid(val)) continue;
-    const c = rampColor(r, val), p = (y * W + x) * 4; img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = 125;
+    const c = hex(r.colors[classOf(r, val)]), p = (y * W + x) * 4; img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = 140;
   }
   ctx.putImageData(img, 0, 0);
   const dv = r.dir && G.fields[r.dir] && G.fields[r.dir][ti];
@@ -342,9 +394,36 @@ function initMap() {
   Object.values(B.M.buoys).forEach(b => b.lat && L.circleMarker([b.lat, b.lon], { radius: 6, color: "#0d0624", weight: 2, fillColor: "#ffd23f", fillOpacity: 1 }).bindTooltip(`Buoy ${b.id} · ${b.name}`).addTo(B.map));
   if (B.G) { $("maptime").max = Math.max(0, B.G.times.length - 1); }
   $("maptime").addEventListener("input", drawMap); $("mapvar").addEventListener("change", drawMap);
+  B.map.on("click", e => {
+    const G = B.G; if (!G) return; const v = $("mapvar").value === "none" ? "wave_height" : $("mapvar").value, ti = +$("maptime").value, c = CLASSES[v];
+    const lats = [...new Set(G.lat)].sort((a, b) => b - a), lons = [...new Set(G.lon)].sort((a, b) => a - b), idx = new Map(G.lat.map((la, i) => [la + "," + G.lon[i], i]));
+    const iy = (lats[0] - e.latlng.lat) / G.step, ix = (e.latlng.lng - lons[0]) / G.step;
+    const val = sample(G.fields[v][ti], ix, iy, lons.length, lats.length, (x, y) => idx.get(lats[y] + "," + lons[x]));
+    const d = c.dir && G.fields[c.dir] ? sample(G.fields[c.dir][ti], ix, iy, lons.length, lats.length, (x, y) => idx.get(lats[y] + "," + lons[x])) : null;
+    const name = $("mapvar").selectedOptions[0].textContent.replace(/ \(.*\)/, "");
+    L.popup({ className: "maptip", closeButton: false }).setLatLng(e.latlng)
+      .setContent(valid(val) ? `${name}: <b>${val.toFixed(v === "current_kt" ? 2 : 1)} ${c.unit}</b>${valid(d) ? ` · ${c.to ? "toward" : "from"} ${compass(d)}` : ""}<br><span style="font-weight:400">${hourLabel(G.times[ti])}</span>` : "No data here (land)")
+      .openOn(B.map);
+  });
   drawMap();
 }
 
+function renderAlerts() {
+  const el = $("balerts"); if (!el) return;
+  const al = B.alerts || [];
+  el.innerHTML = al.length ? al.map(a => { const p = a.properties, lv = ALERT_LVL.find(([re]) => re.test(p.event)), c = lv ? LVLC[lv[1]] : "#9a6cf0";
+    return `<details class="alert" style="border-color:${c}"><summary><b style="color:${c}">${esc(p.event)}</b> · until ${esc(new Date(p.ends || p.expires).toLocaleString("en-US", { timeZone: B.M.tz, weekday: "short", hour: "numeric", minute: "2-digit" }))}<span class="r"> · ${esc(p.senderName || "")}</span></summary>
+      <p>${esc(p.headline || "")}</p><p style="white-space:pre-line">${esc(p.description || "")}</p>${p.instruction ? `<p><b>What to do:</b> ${esc(p.instruction)}</p>` : ""}</details>`; }).join("") : "";
+}
+async function loadAlerts() {
+  const H = { headers: { Accept: "application/geo+json" } }, seen = new Set(), out = [];
+  const p = B.M.points.inlet || Object.values(B.M.points)[0];
+  const urls = [`https://api.weather.gov/alerts/active?point=${p.lat.toFixed(4)},${p.lon.toFixed(4)}`];
+  if (B.M.zone && B.M.zone.zone) urls.push(`https://api.weather.gov/alerts/active?zone=${B.M.zone.zone}`);
+  for (const u of urls) { try { const j = await (await fetch(u, H)).json(); (j.features || []).forEach(f => { if (!seen.has(f.id)) { seen.add(f.id); out.push(f); } }); } catch (e) {} }
+  B.alerts = out;
+  renderAll();
+}
 function renderHeader() {
   $("locname").textContent = B.M.name;
   const pts = Object.values(B.M.points);
@@ -361,7 +440,7 @@ function renderHeader() {
 function renderAll() {
   if (!B.M) return;
   B.nowIdx = Math.max(0, B.M.times.indexOf(fmtKeyFor(B.M.tz)(new Date())));
-  renderHeader(); renderPoints(); renderNow();
+  renderHeader(); renderAlerts(); renderPoints(); renderOutHead(); renderNow();
   const rows = compute();
   renderStrip(rows); renderDays(rows); renderWindows(rows); renderCharts(rows); renderVerif(); renderZone();
 }
@@ -380,11 +459,11 @@ async function load() {
     return;
   }
   B.loaded = true;
-  renderThresholds(); renderAll(); initMap();
+  renderThresholds(); renderAll(); initMap(); loadAlerts();
 }
 
 window.BOAT = { show() { if (!B.loaded) load(); else { renderAll(); if (B.map) setTimeout(() => B.map.invalidateSize(), 50); } } };
-document.querySelectorAll("input[name=wmode], input[name=vwin]").forEach(r => r.addEventListener("change", () => { if (B.loaded && !$("boatmain").hidden) renderAll(); }));
+document.querySelectorAll("input[name=wmode], input[name=vwin], #biascorr").forEach(r => r.addEventListener("change", () => { if (B.loaded && !$("boatmain").hidden) renderAll(); }));
 if (!$("boatmain").hidden) window.BOAT.show();
 setInterval(() => { if (B.loaded) { B.loaded = false; if (!$("boatmain").hidden) load(); } }, 30 * 60 * 1000);
 }
