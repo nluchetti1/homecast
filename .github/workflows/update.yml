@@ -32,7 +32,9 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
 
-      - name: Build data/latest.json
+      - name: Build forecast data
+        env:
+          TEMPEST_TOKEN: ${{ secrets.TEMPEST_TOKEN }}
         run: python fetch.py
 
       - name: Commit data
@@ -51,7 +53,7 @@ jobs:
           cp index.html boat.js apple-touch-icon.png _site/
           cp data/locations.json _site/data/
           for f in data/*.json; do
-            case "$(basename "$f")" in archive_*|refs_cache.json|locations.json) ;; *) cp "$f" _site/data/ ;; esac
+            case "$(basename "$f")" in archive_*|refs_cache.json|tempest_*|locations.json) ;; *) cp "$f" _site/data/ ;; esac
           done
 
       - uses: actions/configure-pages@v5
