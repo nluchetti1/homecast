@@ -7,20 +7,20 @@
       {
         "id": "inlet",
         "name": "Inlet bar",
-        "lat": 34.344,
-        "lon": -77.66
+        "lat": 34.338,
+        "lon": -77.658
       },
       {
         "id": "2mi",
         "name": "2 mi out",
-        "lat": 34.3218,
-        "lon": -77.6375
+        "lat": 34.3158,
+        "lon": -77.6355
       },
       {
         "id": "5mi",
         "name": "5 mi out",
-        "lat": 34.2886,
-        "lon": -77.6037
+        "lat": 34.2826,
+        "lon": -77.6017
       }
     ],
     "wind_location": "topsail-inlet",
@@ -81,6 +81,10 @@
       "period_dicey": 3,
       "wind_caution": 15,
       "wind_nogo": 20
+    },
+    "throat": {
+      "lat": 34.3467,
+      "lon": -77.6617
     }
   }
 ]

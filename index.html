@@ -242,13 +242,20 @@
   .thr label { display:flex; justify-content: space-between; align-items:center; gap: 8px; font-size: 14px; }
   .thr input { width: 80px; background: var(--panel-2); color: var(--ink); border:1px solid var(--line); border-radius: 8px; padding: 8px; font: 16px Barlow, system-ui, sans-serif; }
   .leaflet-container { font: 13px Barlow, system-ui, sans-serif; }
-  .bigv { font-family: Audiowide, sans-serif; font-size: 26px; }
+  .bigv { font-family: Audiowide, sans-serif; font-size: 24px; line-height: 1.2; }
+  .nowg { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px 18px; }
+  .nowi { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+  .nowi .lbl { margin-bottom: 4px; }
+  .pt-label { background: rgba(13,6,36,.85); color: #fff; border: 0; box-shadow: none; font-weight: 600; }
+  .pt-label::before { display: none; }
+  .leaflet-control-layers { background: rgba(13,6,36,.9); color: #fff; border-radius: 8px; }
+  @media (max-width: 600px) { #bmap { height: 380px; } .maprow .grad { flex-basis: 120px; } #bdays .temps { gap: 14px; } #bdays .big { font-size: 28px; } }
 </style>
   <section class="card">
     <h2>Ocean map</h2>
     <div class="maprow">
       <select id="mapvar" aria-label="Map variable">
-        <option value="wave_height">Wave height (ft)</option><option value="wave_period">Wave period (s)</option>
+        <option value="wave_height">Wave height (ft)</option><option value="none">No overlay</option><option value="wave_period">Wave period (s)</option>
         <option value="wind_kt">Wind (kt)</option><option value="gust_kt">Gusts (kt)</option>
         <option value="sst">Water temp (°F)</option><option value="current_kt">Current (kt)</option>
       </select>
@@ -284,7 +291,7 @@
 "use strict";
 let TZ = "America/New_York";
 const FAMILY = ["hrrr","rrfs","nbm","gfs","ecmwf","aifs","icon","gem"];
-const ORDER = ["ml","hrrr","hrrr_tl","rrfs","rrfs_tl","nbm","gfs","ecmwf","aifs","icon","gem","refs","gefs","eps"];
+const ORDER = ["yard","ml","hrrr","hrrr_tl","rrfs","rrfs_tl","nbm","gfs","ecmwf","aifs","icon","gem","refs","gefs","eps"];
 const VERIF = [{ v: "temperature_2m", name: "Temp", unit: "°F" }, { v: "dew_point_2m", name: "Dew pt", unit: "°F" }, { v: "wind_speed_10m", name: "Wind", unit: "mph" }];
 const WEIGHT_SOURCE = { temperature_2m: "temperature_2m", dew_point_2m: "dew_point_2m", relative_humidity_2m: "dew_point_2m",
   wind_speed_10m: "wind_speed_10m", wind_direction_10m: "wind_speed_10m", wind_gusts_10m: "wind_speed_10m" };
@@ -320,7 +327,7 @@ const ago = iso => { const h = (Date.now() - new Date(iso).getTime()) / 3.6e6; r
 // ---------- source helpers ----------
 const src = k => S.D.sources[k];
 const has = k => src(k) && src(k).series;
-const colorOf = k => src(k).family === "ml" ? "#ffd23f" : css("--s" + (FAMILY.indexOf(src(k).family) + 1));
+const colorOf = k => src(k).family === "yard" ? "#b6ff3a" : src(k).family === "ml" ? "#ffd23f" : css("--s" + (FAMILY.indexOf(src(k).family) + 1));
 function defaultOn(k) {
   if (k in S.user) return S.user[k];
   return true;
@@ -433,13 +440,14 @@ function renderDays() {
 function swatch(k) { const s = src(k); return `<span class="sw ${s.kind}" style="border-top-color:${colorOf(k)}"></span>`; }
 function runText(k) {
   const s = src(k);
+  if (k === "yard") { const t = S.D.tempest || {}; return `${t.days || 0} days of yard data`; }
   if (s.kind === "ml") return s.trained ? `trained ${runLabel(s.trained).split(" ").slice(1).join(" ")} · on latest runs` : "on latest runs";
   if (s.kind === "tl" && s.members) return s.members.map(m => runLabel(m.run).split(" ")[0]).join(", ") + " " + runLabel(s.members[0].run).split(" ").slice(1).join(" ");
   return runLabel(s.run);
 }
 function renderModelTable() {
   const wt = [1, 2, 3].map(L => normWeights("temperature_2m", L)), ww = normWeights("wind_speed_10m", 1);
-  const groups = [["Local ML (KCOI-trained)", ORDER.filter(k => src(k) && src(k).kind === "ml")], ["Deterministic", ORDER.filter(k => src(k) && src(k).kind === "det")], ["Time-lagged", ORDER.filter(k => src(k) && src(k).kind === "tl")], ["Ensembles", ORDER.filter(k => src(k) && src(k).kind === "ens")]];
+  const groups = [["Local corrections", ORDER.filter(k => src(k) && src(k).kind === "ml")], ["Deterministic", ORDER.filter(k => src(k) && src(k).kind === "det")], ["Time-lagged", ORDER.filter(k => src(k) && src(k).kind === "tl")], ["Ensembles", ORDER.filter(k => src(k) && src(k).kind === "ens")]];
   const cell = (w, k) => valid(w[k]) ? `${r0(w[k] * 100)}%<span class="wbar" style="width:${Math.round(w[k] * 80)}px"></span>` : "–";
   let rows = "";
   groups.forEach(([g, ks]) => {
@@ -546,10 +554,13 @@ function renderHeader() {
   const D = S.D, gen = new Date(D.generated), hrs = (Date.now() - gen) / 3.6e6;
   const n = ORDER.filter(has).length, tot = ORDER.filter(k => src(k)).length;
   $("locname").textContent = D.name;
-  $("locline").textContent = `${Math.abs(D.lat).toFixed(4)}°${D.lat >= 0 ? "N" : "S"} ${Math.abs(D.lon).toFixed(4)}°${D.lon >= 0 ? "E" : "W"}` + (D.live ? " · computed live in this browser" : "");
+  const tl = D.tempest && D.tempest.latest;
+  $("locline").textContent = (tl ? `Backyard now ${r0(tl.temperature_2m)}° · dew pt ${r0(tl.dew_point_2m)}° · ${compass(tl.wind_direction_10m)} ${r0(tl.wind_speed_10m)} mph, gusts ${r0(tl.wind_gusts_10m)} (${ago(tl.time)}) · ` : "") +
+    `${Math.abs(D.lat).toFixed(4)}°${D.lat >= 0 ? "N" : "S"} ${Math.abs(D.lon).toFixed(4)}°${D.lon >= 0 ? "E" : "W"}` + (D.live ? " · computed live in this browser" : "");
   $("updated").textContent = `${D.live ? "Pulled" : "Data built"} ${gen.toLocaleString("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" })} ${tzAbbr()} (${ago(D.generated)}) · ${n} of ${tot} sources`;
   const failed = ORDER.filter(k => src(k) && !has(k));
   $("warnings").innerHTML = (D.live ? `<div class="warn"><b>Custom location, computed in your browser.</b> It includes everything except REFS, which needs the hourly job's GRIB step. GEFS/EPS and time-lagged means have no scoring history here, so they get estimated weights. To get the full version, add this spot to <code>locations.json</code> in the repo.</div>` : "") +
+    (D.tempest && !D.tempest.correction_ready ? `<div class="warn">Backyard Tempest connected: ${D.tempest.hours} hours so far. The yard correction starts after 7 days, and scoring switches from the airport to your yard at the same point.</div>` : "") +
     (!D.live && hrs > 3 ? `<div class="warn"><b>Data is ${hrs.toFixed(1)} h old.</b> The hourly GitHub Actions job may have failed or been paused; check the repo's Actions tab.</div>` : "") +
     (failed.length ? `<div class="warn">Not in this update: ${failed.map(k => `${esc(src(k).name)} (${esc(src(k).error || "error")})`).join("; ")}.</div>` : "");
 }

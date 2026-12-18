@@ -132,7 +132,8 @@ class Loc:
         self.station = d.get("station")  # ICAO, optional
         self.tzname = d.get("tz") or "America/New_York"
         self.ml = bool(d.get("ml"))  # apply the KCOI-trained correction in models/ (home only)
-        self.hidden = bool(d.get("hidden"))  # built for another tab (e.g. inlet wind), not shown in the location menu
+        self.hidden = bool(d.get("hidden"))
+        self.tempest = bool(d.get("tempest"))  # backyard Tempest station (needs the TEMPEST_TOKEN secret)  # built for another tab (e.g. inlet wind), not shown in the location menu
         self.tz = ZoneInfo(self.tzname)
 
     @property
@@ -628,12 +629,40 @@ def build(L, refs_rec, refs_err):
         ml = ml_source(L, sources, times, now_key)
         if ml:
             sources["ml"] = ml
+    obs, station = fetch_obs(L)
+
+    # backyard Tempest: correct toward the yard, and score models against the yard once it has a week of data
+    tinfo, vobs, vstation = None, obs, station
+    if L.tempest:
+        import tempest
+        tp = tempest.update(L)
+        if tp:
+            offs = tempest.yard_offsets(tp, obs) if obs else None
+            dev = tp.get("device", {})
+            label = f"Tempest {dev.get('serial') or ''}".strip()
+            if offs and offs.get("ready"):
+                base = {}
+                detk = [k for k, *_ in DET if "series" in sources.get(k, {})]
+                for v in VARS:
+                    mlv = sources.get("ml", {}).get("series", {}).get(v)
+                    base[v] = [mlv[k] if mlv and mlv[k] is not None else
+                               (lambda xs: sum(xs) / len(xs) if xs else None)([sources[m]["series"][v][k] for m in detk if sources[m]["series"][v][k] is not None])
+                               for k in range(len(times))]
+                sources["yard"] = tempest.yard_source(times, base, offs, (station or "the airport").split(" (")[0])
+            yv = tempest.obs_for_verification(tp)
+            if yv:
+                vobs, vstation = yv, f"{label} (your yard)"
+            tinfo = dict(device=dev, latest=tp.get("latest"), hours=len(tp["hourly"]),
+                         days=(offs or {}).get("days"), correction_ready=bool(offs and offs.get("ready")),
+                         offsets=(offs or {}).get("offsets"), verifying_against_yard=bool(yv),
+                         sun_heated_hours=sum(1 for x in tp["hourly"].values() if x.get("sun_heated")))
+
     good = {k: s for k, s in sources.items() if "series" in s}
     ap = os.path.join(OUT_DIR, f"archive_{L.id}.json")
     archive = update_archive(L, load(ap, {}), good, times, now_key)
     save(ap, archive)
 
-    obs, station = fetch_obs(L)
+    obs, station = vobs, vstation
     V = verify(L, good, obs, archive, now_key) if obs else {}
     if V and "ml" in good:
         seed_ml_scores(V, good["ml"])
@@ -649,7 +678,7 @@ def build(L, refs_rec, refs_err):
     n_obs = {str(w): sum(1 for t in obs if t >= L.key(datetime.now(timezone.utc) - timedelta(days=w))) for w in WINDOWS}
     return dict(id=L.id, name=L.name, generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 lat=L.lat, lon=L.lon, tz=L.tzname, times=times, sources=sources,
-                verification=dict(station=station, windows=WINDOWS, scores=V, n_obs=n_obs), weights=W)
+                verification=dict(station=station, windows=WINDOWS, scores=V, n_obs=n_obs), weights=W, tempest=tinfo)
 
 
 def main():

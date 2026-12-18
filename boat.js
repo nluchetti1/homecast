@@ -121,12 +121,12 @@ function renderNow() {
   const key = fmtKeyFor(B.M.tz)(new Date()), tide = tideAt(B.M.tide), k = B.M.times.indexOf(key), ph = phase(tide)[k];
   const next = (B.M.tide.hilo || []).filter(x => x.t > new Date().toLocaleString("sv-SE", { timeZone: B.M.tz }).replace(" ", "T")).slice(0, 2);
   const zone = B.M.zone && B.M.zone.periods && B.M.zone.periods[0];
-  $("bnow").innerHTML = `<h2>Right now</h2><div class="kv" style="grid-template-columns:auto 1fr">
-    <span>${esc(wave ? wave.name : "Wave buoy")}</span><span>${L ? `<b class="bigv">${ft1(L.wvht)} ft</b> · ${valid(L.dpd) ? r0(L.dpd) + " s dominant" : ""}${valid(L.apd) ? `, ${r1(L.apd)} s average` : ""}${valid(L.mwd) ? ` · from ${compass(L.mwd)}` : ""}${valid(L.wtmp) ? ` · water ${r0(L.wtmp)}°F` : ""} <span class="r">(${ago(L.time)})</span>` : "no recent report"}</span>
-    <span>${esc(wnd ? wnd.name : "Wind")}</span><span>${Lw && valid(Lw.wspd) ? `${compass(Lw.wdir)} ${r0(Lw.wspd)} kt${valid(Lw.gst) ? `, gusts ${r0(Lw.gst)}` : ""} <span class="r">(${ago(Lw.time)})</span>` : "no recent report"}</span>
-    <span>Tide (${esc(B.M.tide.station.name)})</span><span>${ph ? (ph === "ebb" ? "Falling (ebb)" : "Rising (flood)") : "–"}${next.map(x => ` · ${x.type === "H" ? "High" : "Low"} ${new Date(x.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} (${x.v.toFixed(1)} ft)`).join("")}</span>
-    ${zone ? `<span>NWS ${esc(B.M.zone.zone)}</span><span>${esc(zone.name)}: ${esc(zone.text)}</span>` : ""}
-  </div>`;
+  const item = (label, html) => `<div class="nowi"><div class="lbl">${label}</div><div>${html}</div></div>`;
+  $("bnow").innerHTML = `<h2>Right now</h2><div class="nowg">` +
+    item(esc(wave ? `Waves · ${wave.name}` : "Waves"), L ? `<span class="bigv">${ft1(L.wvht)} ft</span><br>${valid(L.dpd) ? r0(L.dpd) + " s dominant" : ""}${valid(L.apd) ? ` · ${r1(L.apd)} s average` : ""}${valid(L.mwd) ? ` · from ${compass(L.mwd)}` : ""}<br><span class="r">${valid(L.wtmp) ? `water ${r0(L.wtmp)}°F · ` : ""}${ago(L.time)}</span>` : "no recent report") +
+    item(esc(wnd ? `Wind · ${wnd.name}` : "Wind"), Lw && valid(Lw.wspd) ? `<span class="bigv">${r0(Lw.wspd)} kt</span><br>${compass(Lw.wdir)}${valid(Lw.gst) ? `, gusts ${r0(Lw.gst)} kt` : ""}<br><span class="r">${ago(Lw.time)}</span>` : "no recent report") +
+    item(`Tide · ${esc(B.M.tide.station.name)}`, `<span class="bigv">${ph ? (ph === "ebb" ? "Falling" : "Rising") : "–"}</span><br>${ph === "ebb" ? "ebb (outgoing)" : ph ? "flood (incoming)" : ""}${next.map(x => `<br>${x.type === "H" ? "High" : "Low"} ${new Date(x.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} (${x.v.toFixed(1)} ft)`).join("")}`) +
+    (zone ? item(`NWS ${esc(B.M.zone.zone)}`, `${esc(zone.name)}: ${esc(zone.text)}`) : "") + `</div>`;
 }
 
 function renderPoints() {
@@ -166,7 +166,7 @@ function renderDays(rows) {
     const mx = Math.max(...rs.map(r => r.H).filter(valid)), pmax = Math.max(...rs.map(r => r.pOver).filter(valid));
     const wmax = Math.max(...rs.map(r => r.W).filter(valid)), gmax = Math.max(...rs.map(r => r.G).filter(valid));
     const tmin = Math.min(...rs.map(r => r.T).filter(valid)), worst = Math.max(...rs.map(r => r.lvl).filter(valid)), best = Math.min(...rs.map(r => r.lvl).filter(valid));
-    const hilo = (B.M.tide.hilo || []).filter(x => x.t.slice(0, 10) === d).map(x => `${x.type === "H" ? "H" : "L"} ${new Date(x.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`).join(" · ");
+    const hilo = (B.M.tide.hilo || []).filter(x => x.t.slice(0, 10) === d).map(x => `<span style="white-space:nowrap">${x.type === "H" ? "High" : "Low"} ${new Date(x.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>`).join(" · ");
     return `<article class="day" style="border-top-color:${LVLC[best] || "#888"}"><div class="name">${off === 0 ? "Today" : dayName(d)}</div><div class="date">${shortDate(d)} · daylight 7a–7p</div>
       <div class="temps"><div><div class="lbl">Max seas</div><div class="big" style="color:${LVLC[worst]}">${ft1(mx)} ft</div></div>
       <div><div class="lbl">Chance over ${t.wave_max} ft</div><div class="big">${isFinite(pmax) ? Math.round(pmax * 100) : "–"}%</div></div></div>
@@ -290,40 +290,57 @@ function rampColor(r, v) {
   const f = Math.max(0, Math.min(1, (v - r.min) / (r.max - r.min))) * (r.stops.length - 1), i = Math.min(Math.floor(f), r.stops.length - 2), u = f - i;
   const a = hex(r.stops[i]), b = hex(r.stops[i + 1]); return a.map((x, j) => Math.round(x + (b[j] - x) * u));
 }
+function sample(vals, ix, iy, nx, ny, cell) {   // bilinear on the grid, ignoring land (null) corners
+  const x0 = Math.floor(ix), y0 = Math.floor(iy), fx = ix - x0, fy = iy - y0; let a = 0, w = 0;
+  [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([dx, dy]) => { const x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x >= nx || y >= ny) return;
+    const v = vals[cell(x, y)]; if (!valid(v)) return; const ww = (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy); a += v * ww; w += ww; });
+  return w > 0.25 ? a / w : null;
+}
 function drawMap() {
-  const G = B.G; if (!G || !window.L) return;
-  const v = $("mapvar").value, r = RAMPS[v], ti = +$("maptime").value, vals = G.fields[v] && G.fields[v][ti];
+  const G = B.G; if (!G || !window.L || !B.map) return;
+  const v = $("mapvar").value, ti = +$("maptime").value;
   $("maptimel").textContent = G.times[ti] ? hourLabel(G.times[ti]) : "";
+  if (B.overlay) { B.map.removeLayer(B.overlay); B.overlay = null; }
+  if (v === "none") { $("mapmin").textContent = $("mapmax").textContent = $("mapsrc").textContent = ""; $("mapgrad").style.background = "none"; return; }
+  const r = RAMPS[v], vals = G.fields[v] && G.fields[v][ti];
   $("mapmin").textContent = `${r.min} ${r.unit}`; $("mapmax").textContent = `${r.max}+ ${r.unit}`;
   $("mapgrad").style.background = `linear-gradient(90deg, ${r.stops.join(",")})`;
   $("mapsrc").textContent = (v === "wind_kt" || v === "gust_kt") ? G.models.wind : G.models.ocean;
-  const lats = [...new Set(G.lat)].sort((a, b) => b - a), lons = [...new Set(G.lon)].sort((a, b) => a - b), sc = 8;
-  const cv = document.createElement("canvas"); cv.width = lons.length * sc; cv.height = lats.length * sc;
-  const ctx = cv.getContext("2d"), img = ctx.createImageData(cv.width, cv.height);
-  const cell = new Map(G.lat.map((la, i) => [la + "," + G.lon[i], i]));
-  lats.forEach((la, y) => lons.forEach((lo, x) => {
-    const i = cell.get(la + "," + lo), val = vals ? vals[i] : null; if (!valid(val)) return;
-    const c = rampColor(r, val);
-    for (let yy = 0; yy < sc; yy++) for (let xx = 0; xx < sc; xx++) { const p = ((y * sc + yy) * cv.width + x * sc + xx) * 4; img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = 170; }
-  }));
+  const lats = [...new Set(G.lat)].sort((a, b) => b - a), lons = [...new Set(G.lon)].sort((a, b) => a - b), nx = lons.length, ny = lats.length;
+  const idx = new Map(G.lat.map((la, i) => [la + "," + G.lon[i], i])), cell = (x, y) => idx.get(lats[y] + "," + lons[x]);
+  const px = 48, W = nx * px, H = ny * px, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(W, H);
+  if (vals) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const val = sample(vals, x / px - 0.5, y / px - 0.5, nx, ny, cell); if (!valid(val)) continue;
+    const c = rampColor(r, val), p = (y * W + x) * 4; img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = 125;
+  }
   ctx.putImageData(img, 0, 0);
   const dv = r.dir && G.fields[r.dir] && G.fields[r.dir][ti];
-  if (dv) { ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1.2;
-    lats.forEach((la, y) => lons.forEach((lo, x) => { if ((x + y) % 2) return; const i = cell.get(la + "," + lo), d = dv[i], s = vals && vals[i]; if (!valid(d) || !valid(s)) return;
-      const ang = (r.to ? d : d + 180) * Math.PI / 180, cx = x * sc + sc / 2, cy = y * sc + sc / 2, len = sc * 0.9, dx = Math.sin(ang) * len / 2, dy = -Math.cos(ang) * len / 2;
-      ctx.beginPath(); ctx.moveTo(cx - dx, cy - dy); ctx.lineTo(cx + dx, cy + dy); ctx.stroke(); ctx.beginPath(); ctx.arc(cx + dx, cy + dy, 1.2, 0, 7); ctx.fillStyle = "#fff"; ctx.fill(); })); }
-  const h = G.step / 2, bounds = [[lats[lats.length - 1] - h, lons[0] - h], [lats[0] + h, lons[lons.length - 1] + h]];
-  if (B.overlay) B.map.removeLayer(B.overlay);
-  B.overlay = L.imageOverlay(cv.toDataURL(), bounds, { opacity: 0.85, interactive: false }).addTo(B.map);
-  const el = B.overlay.getElement && B.overlay.getElement(); if (el) el.style.imageRendering = "pixelated";
+  if (dv && vals) {
+    ctx.lineWidth = 2; ctx.lineCap = "round";
+    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+      const i = cell(x, y), d = dv[i]; if (!valid(d) || !valid(vals[i])) continue;
+      const ang = (r.to ? d : d + 180) * Math.PI / 180, cx = (x + 0.5) * px, cy = (y + 0.5) * px, L2 = px * 0.3, dx = Math.sin(ang) * L2, dy = -Math.cos(ang) * L2;
+      ctx.strokeStyle = "rgba(13,6,36,.55)"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(cx - dx, cy - dy); ctx.lineTo(cx + dx, cy + dy); ctx.stroke();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(cx - dx, cy - dy); ctx.lineTo(cx + dx, cy + dy); ctx.stroke();
+      const hx = cx + dx, hy = cy + dy, a1 = ang + Math.PI * 0.8, a2 = ang - Math.PI * 0.8, hl = px * 0.16;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a1) * hl, hy - Math.cos(a1) * hl); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a2) * hl, hy - Math.cos(a2) * hl); ctx.stroke();
+    }
+  }
+  const h = G.step / 2, bounds = [[lats[ny - 1] - h, lons[0] - h], [lats[0] + h, lons[nx - 1] + h]];
+  B.overlay = L.imageOverlay(cv.toDataURL(), bounds, { opacity: 1, interactive: false }).addTo(B.map);
 }
 function initMap() {
-  if (B.map || !window.L || !B.G) return;
-  B.map = L.map("bmap", { zoomControl: true, attributionControl: true }).setView([34.3, -77.65], 10);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { maxZoom: 14, subdomains: "abcd", attribution: "© OpenStreetMap contributors © CARTO" }).addTo(B.map);
-  Object.values(B.M.points).forEach(p => L.circleMarker([p.lat, p.lon], { radius: 6, color: "#fff", weight: 2, fillColor: "#ff2e88", fillOpacity: 1 }).bindTooltip(p.name).addTo(B.map));
-  Object.values(B.M.buoys).forEach(b => b.lat && L.circleMarker([b.lat, b.lon], { radius: 5, color: "#0d0624", weight: 2, fillColor: "#ffd23f", fillOpacity: 1 }).bindTooltip(`Buoy ${b.id} · ${b.name}`).addTo(B.map));
-  $("maptime").max = Math.max(0, B.G.times.length - 1);
+  if (B.map || !window.L) return;
+  const esri = p => `https://server.arcgisonline.com/ArcGIS/rest/services/${p}/MapServer/tile/{z}/{y}/{x}`, att = "Tiles © Esri — Maxar, Earthstar Geographics, GEBCO, NOAA, Garmin";
+  const sat = L.layerGroup([L.tileLayer(esri("World_Imagery"), { maxZoom: 18, attribution: att }), L.tileLayer(esri("Reference/World_Boundaries_and_Places"), { maxZoom: 18, opacity: 0.8 })]);
+  const ocean = L.layerGroup([L.tileLayer(esri("Ocean/World_Ocean_Base"), { maxZoom: 13, attribution: att }), L.tileLayer(esri("Ocean/World_Ocean_Reference"), { maxZoom: 13 })]);
+  const dark = L.tileLayer(esri("Canvas/World_Dark_Gray_Base"), { maxZoom: 16, attribution: att });
+  B.map = L.map("bmap", { zoomControl: true, layers: [sat] }).setView([34.315, -77.64], 11);
+  L.control.layers({ "Satellite": sat, "Ocean depth": ocean, "Dark": dark }, null, { position: "topright" }).addTo(B.map);
+  Object.values(B.M.points).forEach(p => L.circleMarker([p.lat, p.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#ff2e88", fillOpacity: 1 }).bindTooltip(p.name, { permanent: true, direction: "right", className: "pt-label" }).addTo(B.map));
+  Object.values(B.M.buoys).forEach(b => b.lat && L.circleMarker([b.lat, b.lon], { radius: 6, color: "#0d0624", weight: 2, fillColor: "#ffd23f", fillOpacity: 1 }).bindTooltip(`Buoy ${b.id} · ${b.name}`).addTo(B.map));
+  if (B.G) { $("maptime").max = Math.max(0, B.G.times.length - 1); }
   $("maptime").addEventListener("input", drawMap); $("mapvar").addEventListener("change", drawMap);
   drawMap();
 }
