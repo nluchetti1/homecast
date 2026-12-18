@@ -1,0 +1,373 @@
+/* Boating tab: New Topsail Inlet outlook. Reads data/marine_<id>.json, data/<wind location>.json and data/marine_grid_<id>.json. */
+{
+"use strict";
+const A = window.AWX;
+const { $, esc, valid, r0, r1, avg, sum, compass, runLabel, ago, hourLabel, dayName, shortDate, dateOf, hourOf, addDays, crosshair } = A;
+const MPH2KT = 0.868976;
+const WCOL = { gfsw16: "#1fa2e0", gfsw25: "#3d6bff", wam9: "#9a6cf0", wam25: "#e86bb0", mfwam: "#00b38a", gwam: "#c79500" };
+const LVL = ["Good", "Fair", "Rough", "No-go"], LVLC = ["#00b38a", "#d9a400", "#f2701f", "#ff2e88"];
+const B = { M: null, W: null, G: null, id: null, pt: "inlet", sel: null, charts: {}, map: null, overlay: null, loaded: false };
+
+const fmtKeyFor = tz => { const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+  return d => { const p = Object.fromEntries(f.formatToParts(d).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:00`; }; };
+const ft1 = v => valid(v) ? v.toFixed(1) : "–";
+function thresholds() {
+  let t = Object.assign({}, B.M.thresholds);
+  try { Object.assign(t, JSON.parse(localStorage.getItem("ambrosia_boat_thr") || "{}")); } catch (e) {}
+  return t;
+}
+
+// ---------- wave blend + members ----------
+const leadOf = k => { const h = k - B.nowIdx; return h < 36 ? 1 : h < 60 ? 2 : 3; };
+function wWeight(v, key, lead) {
+  const W = B.M.weights && B.M.weights[A.S.win];
+  const w = W && W[v] && W[v][String(lead)];
+  return A.S.mode === "skill" && w && valid(w[key]) ? w[key] : 1;
+}
+const models = pt => Object.entries(B.M.points[pt].models).filter(([k, m]) => m.series);
+function blend(pt, v) {
+  const ms = models(pt), wv = v === "wave_period" ? "wave_period" : "wave_height";
+  return B.M.times.map((_, k) => { let a = 0, b = 0; ms.forEach(([key, m]) => { const x = m.series[v][k]; if (valid(x)) { const w = wWeight(wv, key, leadOf(k)); a += w * x; b += w; } }); return b ? a / b : null; });
+}
+function blendDir(pt) {
+  const ms = models(pt);
+  return B.M.times.map((_, k) => { let u = 0, w = 0, n = 0; ms.forEach(([, m]) => { const d = m.series.wave_direction[k], h = m.series.wave_height[k];
+    if (valid(d) && valid(h)) { u += h * Math.sin(d * Math.PI / 180); w += h * Math.cos(d * Math.PI / 180); n++; } });
+    return n ? (Math.atan2(u, w) * 180 / Math.PI + 360) % 360 : null; });
+}
+function members(pt, v) {   // every model's latest run plus its previous runs
+  const out = B.M.times.map(() => []);
+  models(pt).forEach(([, m]) => {
+    B.M.times.forEach((_, k) => { const x = m.series[v][k]; if (valid(x)) out[k].push(x); });
+    Object.values(m.lagged || {}).forEach(l => B.M.times.forEach((_, k) => { const x = (l[v] || [])[k]; if (valid(x)) out[k].push(x); }));
+  });
+  return out;
+}
+
+// ---------- wind (from the hidden inlet location built by the hourly job) ----------
+function windSeries() {
+  const D = B.W; if (!D) return null;
+  const idx = new Map(D.times.map((t, i) => [t, i]));
+  const keys = Object.keys(D.sources).filter(k => { const s = D.sources[k]; if (!s.series || k === "ml") return false;
+    if (s.kind === "det" && D.sources[k + "_tl"] && D.sources[k + "_tl"].series) return false; return true; });
+  const W = D.weights && D.weights[A.S.win];
+  const wt = (k, lead) => { const w = W && W.wind_speed_10m && W.wind_speed_10m[String(lead)]; return A.S.mode === "skill" && w && valid(w[k]) ? w[k] : 1; };
+  const get = v => B.M.times.map((t, kk) => { const i = idx.get(t); if (i === undefined) return null; let a = 0, b = 0;
+    keys.forEach(k => { const x = D.sources[k].series[v] && D.sources[k].series[v][i]; if (valid(x)) { const w = wt(k, leadOf(kk)); a += w * x; b += w; } });
+    return b ? a / b * MPH2KT : null; });
+  const dir = B.M.times.map((t, kk) => { const i = idx.get(t); if (i === undefined) return null; let u = 0, w = 0, n = 0;
+    keys.forEach(k => { const s = D.sources[k].series, sp = s.wind_speed_10m && s.wind_speed_10m[i], d = s.wind_direction_10m && s.wind_direction_10m[i];
+      if (valid(sp) && valid(d)) { u += sp * Math.sin(d * Math.PI / 180); w += sp * Math.cos(d * Math.PI / 180); n++; } });
+    return n ? (Math.atan2(u, w) * 180 / Math.PI + 360) % 360 : null; });
+  const mem = B.M.times.map((t) => { const i = idx.get(t); return i === undefined ? [] : keys.map(k => D.sources[k].series.wind_speed_10m && D.sources[k].series.wind_speed_10m[i]).filter(valid).map(x => x * MPH2KT); });
+  return { speed: get("wind_speed_10m"), gust: get("wind_gusts_10m"), dir, mem, n: keys.length };
+}
+
+// ---------- tide phase ----------
+function tideAt(tideObj) {
+  const h = tideObj && tideObj.hourly || {};
+  return B.M.times.map(t => valid(h[t]) ? h[t] : null);
+}
+function phase(tide) { return tide.map((v, k) => { const n = tide[k + 1], p = tide[k - 1];
+  if (!valid(v)) return null; if (valid(n)) return n < v ? "ebb" : "flood"; if (valid(p)) return v < p ? "ebb" : "flood"; return null; }); }
+
+// ---------- rating ----------
+function rate(k, H, T, Wk, G, dir, ph) {
+  const t = thresholds(); let lvl = 0; const why = [];
+  if (!valid(H)) return { lvl: null, why: ["no wave data"] };
+  if (H >= t.wave_good) { lvl = 1; }
+  if (H > t.wave_max) { lvl = 2; why.push(`${ft1(H)} ft seas (over ${t.wave_max})`); }
+  if (H >= t.wave_rough) { lvl = 3; why.push(`${ft1(H)} ft seas (${t.wave_rough}+ is rough)`); }
+  if (valid(T) && H >= 2) {
+    if (T <= t.period_dicey) { lvl = Math.max(lvl, H >= t.wave_max - 0.25 ? 3 : 2); why.push(`short ${r0(T)} s period`); }
+    else if (T < t.period_good) { lvl = Math.max(lvl, 1); why.push(`${r0(T)} s period (choppy)`); }
+  }
+  if (valid(Wk)) {
+    if (Wk >= t.wind_nogo) { lvl = 3; why.push(`wind ${r0(Wk)} kt`); }
+    else if (Wk >= t.wind_caution) { lvl = Math.max(lvl, 2); why.push(`wind ${r0(Wk)} kt`); }
+    else if (Wk >= t.wind_caution - 5) { lvl = Math.max(lvl, 1); }
+    if (valid(G) && G >= t.wind_nogo + 5) { lvl = Math.max(lvl, 2); why.push(`gusts ${r0(G)} kt`); }
+  }
+  const on = B.M.onshore_from || [45, 225];
+  if (ph === "ebb" && valid(dir) && dir >= on[0] && dir <= on[1] && H >= 2 && lvl < 3) { lvl += 1; why.push("ebb tide against incoming swell"); }
+  return { lvl, why };
+}
+function isDay(t) { const h = hourOf(t); return h >= 7 && h <= 18; }
+
+// ---------- compute everything for the selected point ----------
+function compute() {
+  const pt = B.pt, t = thresholds();
+  const H = blend(pt, "wave_height"), T = blend(pt, "wave_period"), D = blendDir(pt);
+  const mem = members(pt, "wave_height"), memT = members(pt, "wave_period");
+  const wind = windSeries() || { speed: [], gust: [], dir: [], mem: [] };
+  const tide = tideAt(B.M.tide), ph = phase(tide);
+  const rows = B.M.times.map((time, k) => {
+    const m = mem[k], n = m.length, over = m.filter(x => x > t.wave_max).length, rough = m.filter(x => x >= t.wave_rough).length;
+    const shortT = memT[k].filter(x => x < t.period_good).length;
+    const wm = wind.mem[k] || [], windy = wm.filter(x => x >= t.wind_caution).length;
+    const r = rate(k, H[k], T[k], wind.speed[k], wind.gust[k], D[k], ph[k]);
+    return { time, k, H: H[k], T: T[k], dir: D[k], lo: n ? Math.min(...m) : null, hi: n ? Math.max(...m) : null, n, over, rough,
+             pOver: n ? over / n : null, pRough: n ? rough / n : null, pShort: memT[k].length ? shortT / memT[k].length : null,
+             W: wind.speed[k], G: wind.gust[k], wdir: wind.dir[k], pWindy: wm.length ? windy / wm.length : null, nw: wm.length,
+             tide: tide[k], ph: ph[k], ...r };
+  });
+  return rows;
+}
+
+// ---------- render ----------
+function renderNow() {
+  const b = B.M.buoys || {}, wave = b[B.M.verification.buoy] || Object.values(b).find(x => x.kind === "wave"), wnd = Object.values(b).find(x => x.kind === "wind");
+  const L = wave && wave.latest, Lw = wnd && wnd.latest;
+  const key = fmtKeyFor(B.M.tz)(new Date()), tide = tideAt(B.M.tide), k = B.M.times.indexOf(key), ph = phase(tide)[k];
+  const next = (B.M.tide.hilo || []).filter(x => x.t > new Date().toLocaleString("sv-SE", { timeZone: B.M.tz }).replace(" ", "T")).slice(0, 2);
+  const zone = B.M.zone && B.M.zone.periods && B.M.zone.periods[0];
+  $("bnow").innerHTML = `<h2>Right now</h2><div class="kv" style="grid-template-columns:auto 1fr">
+    <span>${esc(wave ? wave.name : "Wave buoy")}</span><span>${L ? `<b class="bigv">${ft1(L.wvht)} ft</b> · ${valid(L.dpd) ? r0(L.dpd) + " s dominant" : ""}${valid(L.apd) ? `, ${r1(L.apd)} s average` : ""}${valid(L.mwd) ? ` · from ${compass(L.mwd)}` : ""}${valid(L.wtmp) ? ` · water ${r0(L.wtmp)}°F` : ""} <span class="r">(${ago(L.time)})</span>` : "no recent report"}</span>
+    <span>${esc(wnd ? wnd.name : "Wind")}</span><span>${Lw && valid(Lw.wspd) ? `${compass(Lw.wdir)} ${r0(Lw.wspd)} kt${valid(Lw.gst) ? `, gusts ${r0(Lw.gst)}` : ""} <span class="r">(${ago(Lw.time)})</span>` : "no recent report"}</span>
+    <span>Tide (${esc(B.M.tide.station.name)})</span><span>${ph ? (ph === "ebb" ? "Falling (ebb)" : "Rising (flood)") : "–"}${next.map(x => ` · ${x.type === "H" ? "High" : "Low"} ${new Date(x.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} (${x.v.toFixed(1)} ft)`).join("")}</span>
+    ${zone ? `<span>NWS ${esc(B.M.zone.zone)}</span><span>${esc(zone.name)}: ${esc(zone.text)}</span>` : ""}
+  </div>`;
+}
+
+function renderPoints() {
+  $("bpoints").innerHTML = B.M.points ? Object.entries(B.M.points).map(([id, p]) => `<label><input type="radio" name="bpt" value="${esc(id)}" ${id === B.pt ? "checked" : ""}> ${esc(p.name)}</label>`).join("") : "";
+  $("bpoints").querySelectorAll("input").forEach(r => r.addEventListener("change", e => { B.pt = e.target.value; renderAll(); }));
+}
+
+function renderStrip(rows) {
+  const from = B.nowIdx, to = Math.min(rows.length - 1, from + 72);
+  let html = "", lastDay = null;
+  for (let k = from; k <= to; k++) {
+    const r = rows[k], d = dateOf(r.time), first = d !== lastDay; lastDay = d;
+    const pc = valid(r.pOver) ? Math.round(r.pOver * 100) : null;
+    html += `<div class="stripcol"><div class="stripday">${first ? dayName(d).slice(0, 3) + " " + hourLabel(r.time).split(" ")[1] : ""}</div>
+      <button class="h ${r.lvl === null ? "" : "lvl" + r.lvl} ${isDay(r.time) ? "" : "night"} ${B.sel === k ? "sel" : ""}" data-k="${k}" aria-label="${hourLabel(r.time)} ${r.lvl === null ? "no data" : LVL[r.lvl]}"></button>
+      <div class="p" title="chance over ${thresholds().wave_max} ft" style="background:rgba(255,46,136,${pc === null ? 0 : pc / 100})"></div></div>`;
+  }
+  $("bstrip").innerHTML = html;
+  if (!$("bkey")) $("bdetail").insertAdjacentHTML("beforebegin", `<div class="key" id="bkey">${LVL.map((l, i) => `<span style="--c:${LVLC[i]}">${l}</span>`).join("")}<span style="--c:rgba(255,46,136,.6)">Pink row = chance seas top your max</span><span style="--c:rgba(255,255,255,.25)">Dim = night</span></div>`);
+  $("bstrip").querySelectorAll("button.h").forEach(b => b.addEventListener("click", e => { B.sel = +e.currentTarget.dataset.k; renderStrip(rows); renderDetail(rows[B.sel]); }));
+  if (B.sel !== null && rows[B.sel]) renderDetail(rows[B.sel]);
+}
+function renderDetail(r) {
+  if (!r) return;
+  const t = thresholds();
+  $("bdetail").innerHTML = `<b>${hourLabel(r.time)} · ${r.lvl === null ? "no data" : LVL[r.lvl]}</b> — seas ${ft1(r.H)} ft (runs ${ft1(r.lo)}–${ft1(r.hi)}) from ${compass(r.dir)},
+    ${valid(r.T) ? r0(r.T) + " s" : "–"} period · wind ${compass(r.wdir)} ${r0(r.W)} kt${valid(r.G) ? `, gusts ${r0(r.G)}` : ""} · tide ${r.ph || "–"}.
+    Of ${r.n} model runs, <b>${r.over}</b> show over ${t.wave_max} ft and <b>${r.rough}</b> show ${t.wave_rough} ft or more.
+    ${r.why.length ? "Why: " + r.why.join("; ") + "." : ""}`;
+}
+
+function renderDays(rows) {
+  const t = thresholds(), today = dateOf(B.M.times[B.nowIdx]);
+  $("bdays").innerHTML = [0, 1, 2, 3].map(off => {
+    const d = addDays(today, off), rs = rows.filter(r => dateOf(r.time) === d && r.k >= B.nowIdx && isDay(r.time));
+    if (!rs.length) return "";
+    const mx = Math.max(...rs.map(r => r.H).filter(valid)), pmax = Math.max(...rs.map(r => r.pOver).filter(valid));
+    const wmax = Math.max(...rs.map(r => r.W).filter(valid)), gmax = Math.max(...rs.map(r => r.G).filter(valid));
+    const tmin = Math.min(...rs.map(r => r.T).filter(valid)), worst = Math.max(...rs.map(r => r.lvl).filter(valid)), best = Math.min(...rs.map(r => r.lvl).filter(valid));
+    const hilo = (B.M.tide.hilo || []).filter(x => x.t.slice(0, 10) === d).map(x => `${x.type === "H" ? "H" : "L"} ${new Date(x.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`).join(" · ");
+    return `<article class="day" style="border-top-color:${LVLC[best] || "#888"}"><div class="name">${off === 0 ? "Today" : dayName(d)}</div><div class="date">${shortDate(d)} · daylight 7a–7p</div>
+      <div class="temps"><div><div class="lbl">Max seas</div><div class="big" style="color:${LVLC[worst]}">${ft1(mx)} ft</div></div>
+      <div><div class="lbl">Chance over ${t.wave_max} ft</div><div class="big">${isFinite(pmax) ? Math.round(pmax * 100) : "–"}%</div></div></div>
+      <div class="kv"><span>Best hour</span><span>${LVL[best] || "–"}</span><span>Shortest period</span><span>${isFinite(tmin) ? r0(tmin) + " s" : "–"}</span>
+      <span>Wind</span><span>up to ${isFinite(wmax) ? r0(wmax) : "–"} kt${isFinite(gmax) ? `, gusts ${r0(gmax)}` : ""}</span><span>Tides</span><span>${hilo || "–"}</span></div></article>`;
+  }).join("");
+}
+
+function renderWindows(rows) {
+  const out = [], today = dateOf(B.M.times[B.nowIdx]);
+  for (let off = 0; off < 4; off++) {
+    const d = addDays(today, off), rs = rows.filter(r => dateOf(r.time) === d && r.k >= B.nowIdx && isDay(r.time));
+    const wins = []; let cur = null;
+    rs.forEach(r => { if (r.lvl !== null && r.lvl <= 1) { if (!cur) cur = { a: r, b: r, worst: r.lvl, p: r.pOver || 0 }; else { cur.b = r; cur.worst = Math.max(cur.worst, r.lvl); cur.p = Math.max(cur.p, r.pOver || 0); } } else if (cur) { wins.push(cur); cur = null; } });
+    if (cur) wins.push(cur);
+    const good = wins.filter(w => w.b.k - w.a.k >= 1);
+    out.push(`<p><b>${off === 0 ? "Today" : dayName(d)}:</b> ${good.length ? good.map(w => `${hourLabel(w.a.time).split(" ")[1]}–${hourLabel(B.M.times[w.b.k + 1] || w.b.time).split(" ")[1]} (${w.worst ? "fair" : "good"}, ${Math.round(w.p * 100)}% chance over ${thresholds().wave_max} ft)`).join("; ") : "no good or fair daylight window"}</p>`);
+  }
+  $("bwindows").innerHTML = out.join("");
+}
+
+function chart(id, labels, datasets, o = {}) {
+  if (!window.Chart) return;
+  if (B.charts[id]) B.charts[id].destroy();
+  const txt = A.css("--ink-2"), grid = A.css("--grid");
+  B.charts[id] = new Chart($(id), { type: o.type || "line", data: { labels, datasets }, plugins: [crosshair],
+    options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
+      plugins: { legend: { display: !!o.legend, labels: { color: txt, boxWidth: 12, filter: it => !it.text.startsWith("_") } },
+        tooltip: { backgroundColor: "#1e1042", borderColor: "#ff2e88", borderWidth: 1, filter: it => !it.dataset.label.startsWith("_") && valid(it.parsed.y),
+          callbacks: { label: it => ` ${it.dataset.label}: ${o.fmt ? o.fmt(it.parsed.y) : it.parsed.y.toFixed(1)}` } } },
+      scales: { x: { stacked: !!o.stacked, ticks: { color: txt, maxRotation: 0, autoSkip: true, maxTicksLimit: 9 }, grid: { color: grid } },
+                y: { stacked: !!o.stacked, ticks: { color: txt }, grid: { color: grid }, min: o.min, max: o.max, beginAtZero: o.zero !== false } } } });
+}
+const hline = (v, label, color, n) => ({ label: "_" + label, data: Array(n).fill(v), borderColor: color, borderWidth: 1, borderDash: [5, 4], pointRadius: 0 });
+
+function renderCharts(rows) {
+  const t = thresholds(), from = Math.max(0, B.nowIdx - 24), to = Math.min(rows.length - 1, B.nowIdx + 72);
+  const rs = rows.slice(from, to + 1), labels = rs.map(r => hourLabel(r.time)), n = rs.length, pt = B.pt;
+  // probability
+  $("bprobh").textContent = `Chance of seas over ${t.wave_max} ft — ${B.M.points[pt].name}`;
+  chart("b_prob", labels, [
+    { label: `Over ${t.wave_max} ft`, data: rs.map(r => valid(r.pOver) ? 100 * r.pOver : null), backgroundColor: "#ff2e88", type: "bar", barPercentage: 1, categoryPercentage: 1 },
+    { label: `${t.wave_rough} ft or more`, data: rs.map(r => valid(r.pRough) ? 100 * r.pRough : null), borderColor: "#ffd23f", backgroundColor: "#ffd23f", borderWidth: 2, pointRadius: 0 },
+    { label: `Wind ${t.wind_caution}+ kt`, data: rs.map(r => valid(r.pWindy) ? 100 * r.pWindy : null), borderColor: "#00e5c8", borderWidth: 2, borderDash: [5, 3], pointRadius: 0 }
+  ], { min: 0, max: 100, legend: true, fmt: y => Math.round(y) + "%" });
+  const nm = Math.max(...rs.map(r => r.n));
+  $("bprobnote").textContent = `Out of ${nm} wave-model runs (6 models × latest + 2 earlier runs). Wind chance is out of ${Math.max(...rs.map(r => r.nw))} weather models at the inlet. The GEFS and ECMWF wave ensembles would add real ensemble members, but they currently return no data from the source.`;
+  // wave height: models, member range, blend, buoy obs
+  const buoy = B.M.buoys[B.M.verification.buoy] || {};
+  const obsH = rs.map(r => buoy.recent && buoy.recent[r.time] ? buoy.recent[r.time].wvht : null);
+  const ds = [{ label: "_lo", data: rs.map(r => r.lo), borderWidth: 0, pointRadius: 0, fill: false },
+              { label: "_hi", data: rs.map(r => r.hi), borderWidth: 0, pointRadius: 0, backgroundColor: "rgba(0,229,200,.12)", fill: "-1" }];
+  models(pt).forEach(([k, m]) => ds.push({ label: m.name, data: m.series.wave_height.slice(from, to + 1), borderColor: WCOL[k], borderWidth: 1.3, pointRadius: 0, tension: .25 }));
+  ds.push({ label: "Blend", data: rs.map(r => r.H), borderColor: "#fff", borderWidth: 3, pointRadius: 0, tension: .25 });
+  ds.push({ label: `Buoy ${buoy.id || ""}`, data: obsH, borderColor: "#ffd23f", backgroundColor: "#ffd23f", showLine: false, pointRadius: 2.5 });
+  ds.push(hline(t.wave_max, "max", "#d9a400", n), hline(t.wave_rough, "rough", "#ff2e88", n));
+  chart("b_hs", labels, ds, { fmt: y => y.toFixed(1) + " ft" });
+  // period
+  const obsT = rs.map(r => buoy.recent && buoy.recent[r.time] ? buoy.recent[r.time].apd : null);
+  const dp = models(pt).map(([k, m]) => ({ label: m.name, data: m.series.wave_period.slice(from, to + 1), borderColor: WCOL[k], borderWidth: 1.3, pointRadius: 0, tension: .25 }));
+  dp.push({ label: "Blend", data: rs.map(r => r.T), borderColor: "#fff", borderWidth: 3, pointRadius: 0 });
+  dp.push({ label: `Buoy avg period`, data: obsT, borderColor: "#ffd23f", backgroundColor: "#ffd23f", showLine: false, pointRadius: 2.5 });
+  dp.push(hline(t.period_good, "good", "#00b38a", n), hline(t.period_dicey, "dicey", "#ff2e88", n));
+  chart("b_tp", labels, dp, { fmt: y => y.toFixed(1) + " s" });
+  // wind
+  chart("b_wind", labels, [
+    { label: "Sustained", data: rs.map(r => r.W), borderColor: "#fff", borderWidth: 3, pointRadius: 0 },
+    { label: "Gusts", data: rs.map(r => r.G), borderColor: "#ff8a3d", borderWidth: 1.5, borderDash: [4, 3], pointRadius: 0 },
+    hline(t.wind_caution, "caution", "#d9a400", n), hline(t.wind_nogo, "nogo", "#ff2e88", n)
+  ], { fmt: y => Math.round(y) + " kt" });
+  // tide
+  const mar = tideAt(B.M.marina_tide).slice(from, to + 1);
+  $("btideh").textContent = `Tide ft (MLLW) — ${B.M.tide.station.name}${mar.some(valid) ? " and " + B.M.marina_tide.station.name : ""}`;
+  chart("b_tide", labels, [
+    { label: B.M.tide.station.name, data: rs.map(r => r.tide), borderColor: "#00e5c8", borderWidth: 2.5, pointRadius: 0, fill: "origin", backgroundColor: "rgba(0,229,200,.10)", segment: { backgroundColor: c => rs[c.p0DataIndex] && rs[c.p0DataIndex].ph === "ebb" ? "rgba(255,46,136,.18)" : "rgba(0,229,200,.10)" } },
+    { label: B.M.marina_tide.station.name, data: mar, borderColor: "#9a6cf0", borderWidth: 1.5, pointRadius: 0 }
+  ], { legend: true, zero: false, fmt: y => y.toFixed(1) + " ft" });
+}
+
+function renderVerif() {
+  const V = B.M.verification && B.M.verification.scores && B.M.verification.scores[A.S.win], L = String(A.S.lead || 1);
+  if (!V || !Object.keys(V).length) { $("bverif").innerHTML = ""; $("bverifnote").textContent = "No verification yet."; return; }
+  const keys = B.M.models.map(m => m.key).filter(k => V[k]);
+  const best = {}; ["wave_height", "wave_period"].forEach(v => { let b = null; keys.forEach(k => { const s = V[k][v] && V[k][v][L]; if (s && (!b || s.mae < b.mae)) b = { k, mae: s.mae }; }); best[v] = b && b.k; });
+  const norm = v => { const W = B.M.weights && B.M.weights[A.S.win] && B.M.weights[A.S.win][v] && B.M.weights[A.S.win][v]["1"]; if (!W) return {}; const s = sum(keys.map(k => W[k] || 0)); return Object.fromEntries(keys.map(k => [k, (W[k] || 0) / s])); };
+  const wh = norm("wave_height");
+  $("bverif").innerHTML = `<thead><tr><th>Model</th><th>Run</th><th>Height MAE ft</th><th>bias</th><th>Period MAE s</th><th>bias</th><th>hrs</th><th>Blend wt (height, D1)</th></tr></thead><tbody>` +
+    keys.map(k => { const m = B.M.points[B.pt].models[k] || {}, h = V[k].wave_height && V[k].wave_height[L], p = V[k].wave_period && V[k].wave_period[L];
+      return `<tr><td><span class="sw" style="border-top-color:${WCOL[k]}"></span>${esc(m.name || k)}</td><td class="l">${runLabel(m.run)}</td>
+        <td class="${best.wave_height === k ? "best" : ""}">${h ? h.mae.toFixed(2) : "–"}</td><td class="r">${h ? (h.bias >= 0 ? "+" : "") + h.bias.toFixed(2) : ""}</td>
+        <td class="${best.wave_period === k ? "best" : ""}">${p ? p.mae.toFixed(1) : "–"}</td><td class="r">${p ? (p.bias >= 0 ? "+" : "") + p.bias.toFixed(1) : ""}</td>
+        <td class="r">${h ? h.n : "–"}</td><td>${valid(wh[k]) ? r0(100 * wh[k]) + "%" : "–"}</td></tr>`; }).join("") + "</tbody>";
+  $("bverifnote").textContent = `Each model's forecast from ${L} day${L === "1" ? "" : "s"} earlier, checked against NDBC buoy ${B.M.verification.buoy} (Masonboro Inlet, the nearest nearshore wave buoy, about 25 km SW of the inlet) over the last ${A.S.win} days. Height is significant wave height; period compares each model's mean period with the buoy's average period. The blend on this tab uses these scores the same way the weather tab does (1/MAE², set by lead day, no model over half). The 7/30-day and equal-weight switches on the Weather tab apply here too.`;
+}
+
+function renderZone() {
+  const z = B.M.zone;
+  $("bzone").innerHTML = z ? `<b>${esc(z.name)}</b> <span class="r">(updated ${z.updated ? ago(z.updated) : "–"})</span>` + z.periods.map(p => `<p><b>${esc(p.name)}:</b> ${esc(p.text)}</p>`).join("") : "Marine zone forecast unavailable.";
+}
+
+function renderThresholds() {
+  const t = thresholds(), labels = { wave_good: "Comfortable seas under (ft)", wave_max: "Max seas (ft)", wave_rough: "Rough at (ft)", period_good: "Good period from (s)", period_dicey: "Dicey period at or under (s)", wind_caution: "Wind caution (kt)", wind_nogo: "Wind no-go (kt)" };
+  $("bthr").innerHTML = Object.entries(labels).map(([k, l]) => `<label>${l}<input type="number" step="0.5" id="thr_${k}" value="${t[k]}"></label>`).join("") + `<label><button class="ghost" id="thr_reset" style="color:var(--ink)">Reset to defaults</button></label>`;
+  Object.keys(labels).forEach(k => $("thr_" + k).addEventListener("change", () => {
+    const cur = {}; Object.keys(labels).forEach(x => { const v = parseFloat($("thr_" + x).value); if (valid(v)) cur[x] = v; });
+    try { localStorage.setItem("ambrosia_boat_thr", JSON.stringify(cur)); } catch (e) {} renderAll(); }));
+  $("thr_reset").addEventListener("click", () => { try { localStorage.removeItem("ambrosia_boat_thr"); } catch (e) {} renderThresholds(); renderAll(); });
+}
+
+// ---------- map ----------
+const RAMPS = {
+  wave_height: { min: 0, max: 8, stops: ["#0d0624", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff2e88"], unit: "ft", dir: "wave_direction" },
+  wave_period: { min: 2, max: 14, stops: ["#ff2e88", "#ffd23f", "#00e5c8", "#1fa2e0", "#3d1a7a"], unit: "s", dir: "wave_direction" },
+  wind_kt: { min: 0, max: 30, stops: ["#0d0624", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff2e88"], unit: "kt", dir: "wind_dir" },
+  gust_kt: { min: 0, max: 40, stops: ["#0d0624", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff2e88"], unit: "kt", dir: "wind_dir" },
+  sst: { min: 45, max: 85, stops: ["#3d1a7a", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff8a3d"], unit: "°F" },
+  current_kt: { min: 0, max: 2, stops: ["#0d0624", "#1fa2e0", "#00e5c8", "#ffd23f", "#ff2e88"], unit: "kt", dir: "current_dir", to: true },
+};
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function rampColor(r, v) {
+  const f = Math.max(0, Math.min(1, (v - r.min) / (r.max - r.min))) * (r.stops.length - 1), i = Math.min(Math.floor(f), r.stops.length - 2), u = f - i;
+  const a = hex(r.stops[i]), b = hex(r.stops[i + 1]); return a.map((x, j) => Math.round(x + (b[j] - x) * u));
+}
+function drawMap() {
+  const G = B.G; if (!G || !window.L) return;
+  const v = $("mapvar").value, r = RAMPS[v], ti = +$("maptime").value, vals = G.fields[v] && G.fields[v][ti];
+  $("maptimel").textContent = G.times[ti] ? hourLabel(G.times[ti]) : "";
+  $("mapmin").textContent = `${r.min} ${r.unit}`; $("mapmax").textContent = `${r.max}+ ${r.unit}`;
+  $("mapgrad").style.background = `linear-gradient(90deg, ${r.stops.join(",")})`;
+  $("mapsrc").textContent = (v === "wind_kt" || v === "gust_kt") ? G.models.wind : G.models.ocean;
+  const lats = [...new Set(G.lat)].sort((a, b) => b - a), lons = [...new Set(G.lon)].sort((a, b) => a - b), sc = 8;
+  const cv = document.createElement("canvas"); cv.width = lons.length * sc; cv.height = lats.length * sc;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(cv.width, cv.height);
+  const cell = new Map(G.lat.map((la, i) => [la + "," + G.lon[i], i]));
+  lats.forEach((la, y) => lons.forEach((lo, x) => {
+    const i = cell.get(la + "," + lo), val = vals ? vals[i] : null; if (!valid(val)) return;
+    const c = rampColor(r, val);
+    for (let yy = 0; yy < sc; yy++) for (let xx = 0; xx < sc; xx++) { const p = ((y * sc + yy) * cv.width + x * sc + xx) * 4; img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = 170; }
+  }));
+  ctx.putImageData(img, 0, 0);
+  const dv = r.dir && G.fields[r.dir] && G.fields[r.dir][ti];
+  if (dv) { ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1.2;
+    lats.forEach((la, y) => lons.forEach((lo, x) => { if ((x + y) % 2) return; const i = cell.get(la + "," + lo), d = dv[i], s = vals && vals[i]; if (!valid(d) || !valid(s)) return;
+      const ang = (r.to ? d : d + 180) * Math.PI / 180, cx = x * sc + sc / 2, cy = y * sc + sc / 2, len = sc * 0.9, dx = Math.sin(ang) * len / 2, dy = -Math.cos(ang) * len / 2;
+      ctx.beginPath(); ctx.moveTo(cx - dx, cy - dy); ctx.lineTo(cx + dx, cy + dy); ctx.stroke(); ctx.beginPath(); ctx.arc(cx + dx, cy + dy, 1.2, 0, 7); ctx.fillStyle = "#fff"; ctx.fill(); })); }
+  const h = G.step / 2, bounds = [[lats[lats.length - 1] - h, lons[0] - h], [lats[0] + h, lons[lons.length - 1] + h]];
+  if (B.overlay) B.map.removeLayer(B.overlay);
+  B.overlay = L.imageOverlay(cv.toDataURL(), bounds, { opacity: 0.85, interactive: false }).addTo(B.map);
+  const el = B.overlay.getElement && B.overlay.getElement(); if (el) el.style.imageRendering = "pixelated";
+}
+function initMap() {
+  if (B.map || !window.L || !B.G) return;
+  B.map = L.map("bmap", { zoomControl: true, attributionControl: true }).setView([34.3, -77.65], 10);
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { maxZoom: 14, subdomains: "abcd", attribution: "© OpenStreetMap contributors © CARTO" }).addTo(B.map);
+  Object.values(B.M.points).forEach(p => L.circleMarker([p.lat, p.lon], { radius: 6, color: "#fff", weight: 2, fillColor: "#ff2e88", fillOpacity: 1 }).bindTooltip(p.name).addTo(B.map));
+  Object.values(B.M.buoys).forEach(b => b.lat && L.circleMarker([b.lat, b.lon], { radius: 5, color: "#0d0624", weight: 2, fillColor: "#ffd23f", fillOpacity: 1 }).bindTooltip(`Buoy ${b.id} · ${b.name}`).addTo(B.map));
+  $("maptime").max = Math.max(0, B.G.times.length - 1);
+  $("maptime").addEventListener("input", drawMap); $("mapvar").addEventListener("change", drawMap);
+  drawMap();
+}
+
+function renderHeader() {
+  $("locname").textContent = B.M.name;
+  const pts = Object.values(B.M.points);
+  $("locline").textContent = pts.map(p => `${p.name} ${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`).join(" · ");
+  $("updated").textContent = `Marine data built ${ago(B.M.generated)}${B.G ? ` · map ${ago(B.G.generated)}` : ""}`;
+  const failed = [];
+  Object.values(B.M.points).forEach(p => Object.values(p.models).forEach(m => { if (m.error && !failed.includes(m.name)) failed.push(m.name); }));
+  const old = (Date.now() - new Date(B.M.generated)) / 3.6e6;
+  $("bwarn").innerHTML = (old > 3 ? `<div class="warn">Marine data is ${old.toFixed(1)} h old; the hourly job may have failed.</div>` : "") +
+    (failed.length ? `<div class="warn">Missing at some points: ${failed.map(esc).join(", ")}. A wave model's grid cell can fall on land right at the inlet.</div>` : "") +
+    (!B.W ? `<div class="warn">Inlet wind data isn't built yet, so wind isn't part of the outlook.</div>` : "");
+}
+
+function renderAll() {
+  if (!B.M) return;
+  B.nowIdx = Math.max(0, B.M.times.indexOf(fmtKeyFor(B.M.tz)(new Date())));
+  renderHeader(); renderPoints(); renderNow();
+  const rows = compute();
+  renderStrip(rows); renderDays(rows); renderWindows(rows); renderCharts(rows); renderVerif(); renderZone();
+}
+
+async function load() {
+  try {
+    const menu = await (await fetch("data/locations.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const m = (menu.marine || [])[0];
+    if (!m) throw new Error("no marine area in data/locations.json yet");
+    B.id = m.id;
+    B.M = await (await fetch(`data/marine_${m.id}.json?t=` + Date.now(), { cache: "no-store" })).json();
+    try { B.W = await (await fetch(`data/${B.M.wind_location}.json?t=` + Date.now(), { cache: "no-store" })).json(); } catch (e) { B.W = null; }
+    try { B.G = await (await fetch(`data/marine_grid_${m.id}.json?t=` + Date.now(), { cache: "no-store" })).json(); } catch (e) { B.G = null; }
+  } catch (e) {
+    $("bwarn").innerHTML = `<div class="warn"><b>Couldn't load the boating data</b> (${esc(e.message)}). It's built by the hourly GitHub Actions job; run it once after adding marine.json.</div>`;
+    return;
+  }
+  B.loaded = true;
+  renderThresholds(); renderAll(); initMap();
+}
+
+window.BOAT = { show() { if (!B.loaded) load(); else { renderAll(); if (B.map) setTimeout(() => B.map.invalidateSize(), 50); } } };
+document.querySelectorAll("input[name=wmode], input[name=vwin]").forEach(r => r.addEventListener("change", () => { if (B.loaded && !$("boatmain").hidden) renderAll(); }));
+if (!$("boatmain").hidden) window.BOAT.show();
+setInterval(() => { if (B.loaded) { B.loaded = false; if (!$("boatmain").hidden) load(); } }, 30 * 60 * 1000);
+}

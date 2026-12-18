@@ -1,0 +1,86 @@
+[
+  {
+    "id": "topsail",
+    "name": "New Topsail Inlet",
+    "tz": "America/New_York",
+    "points": [
+      {
+        "id": "inlet",
+        "name": "Inlet bar",
+        "lat": 34.344,
+        "lon": -77.66
+      },
+      {
+        "id": "2mi",
+        "name": "2 mi out",
+        "lat": 34.3218,
+        "lon": -77.6375
+      },
+      {
+        "id": "5mi",
+        "name": "5 mi out",
+        "lat": 34.2886,
+        "lon": -77.6037
+      }
+    ],
+    "wind_location": "topsail-inlet",
+    "verify_buoy": "41110",
+    "buoys": [
+      {
+        "id": "41110",
+        "name": "Masonboro Inlet (CDIP 150)",
+        "lat": 34.144,
+        "lon": -77.715,
+        "kind": "wave"
+      },
+      {
+        "id": "41159",
+        "name": "Onslow Bay Outer (CDIP 217)",
+        "lat": 34.211,
+        "lon": -76.944,
+        "kind": "wave"
+      },
+      {
+        "id": "41038",
+        "name": "Wrightsville Beach Nearshore",
+        "lat": 34.141,
+        "lon": -77.715,
+        "kind": "wind"
+      }
+    ],
+    "tide_station": {
+      "id": "8658163",
+      "name": "Wrightsville Beach (ocean)"
+    },
+    "marina_tide_station": {
+      "id": "8657813",
+      "name": "Hampstead (ICWW)"
+    },
+    "marine_zone": "AMZ250",
+    "onshore_from": [
+      45,
+      225
+    ],
+    "grid": {
+      "lat": [
+        34.0,
+        34.6
+      ],
+      "lon": [
+        -78.0,
+        -77.2
+      ],
+      "step": 0.05,
+      "every_hours": 6
+    },
+    "thresholds": {
+      "wave_good": 2.5,
+      "wave_max": 3,
+      "wave_rough": 4,
+      "period_good": 5,
+      "period_dicey": 3,
+      "wind_caution": 15,
+      "wind_nogo": 20
+    }
+  }
+]
