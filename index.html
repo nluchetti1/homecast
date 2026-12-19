@@ -224,9 +224,9 @@
 
   <div class="charts">
     <div class="card"><h2 id="bprobh">Chance of seas over 3 ft</h2><div class="chartbox"><canvas id="b_prob"></canvas></div><p class="sub" id="bprobnote"></p></div>
-    <div class="card"><h2>Wave height ft</h2><div class="chartbox"><canvas id="b_hs"></canvas></div></div>
+    <div class="card"><h2>Wave height ft <span class="sub" style="font-family:Barlow">· arrows = direction waves travel</span></h2><div class="chartbox"><canvas id="b_hs"></canvas></div></div>
     <div class="card"><h2>Wave period s (mean)</h2><div class="chartbox"><canvas id="b_tp"></canvas></div></div>
-    <div class="card"><h2>Wind at the inlet kt</h2><div class="chartbox"><canvas id="b_wind"></canvas></div></div>
+    <div class="card"><h2>Wind at the inlet kt <span class="sub" style="font-family:Barlow">· arrows = direction wind blows</span></h2><div class="chartbox"><canvas id="b_wind"></canvas></div></div>
     <div class="card"><h2 id="btideh">Tide ft (MLLW)</h2><div class="chartbox"><canvas id="b_tide"></canvas></div></div>
   </div>
 
@@ -273,6 +273,8 @@
         <option value="wind_kt">Wind (kt)</option><option value="gust_kt">Gusts (kt)</option>
         <option value="sst">Water temp (°F)</option><option value="current_kt">Current (kt)</option>
       </select>
+      <button id="mapplay" class="ghost" aria-pressed="false" style="color:var(--ink)">▶ Play</button>
+      <select id="mapspeed" aria-label="Animation speed"><option value="1100">Slow</option><option value="650" selected>Normal</option><option value="350">Fast</option></select>
       <input type="range" id="maptime" min="0" max="0" value="0" aria-label="Map time">
       <span id="maptimel" class="sub"></span>
     </div>
