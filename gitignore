@@ -7,3 +7,4 @@ data/*.json
 !data/coast_*.json
 !data/ml_report.json
 __pycache__/
+data/maps/

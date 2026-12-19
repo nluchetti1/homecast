@@ -237,14 +237,14 @@ function renderWindows(rows) {
   $("bwindows").innerHTML = out.join("");
 }
 
-// Row of arrows along the top of a chart: which way the wind or waves are heading (tail = where they come from).
+// Row of arrows along the top of a chart, pointing toward where the wind or waves come FROM (same convention as wind barbs).
 const dirArrows = { id: "dirArrows", afterDatasetsDraw(c, _a, opt) {
   if (!opt || !opt.dirs) return;
   const { ctx, chartArea: { left, right, top } } = c, xs = c.scales.x, n = opt.dirs.length, every = Math.max(1, Math.ceil(n / Math.max(6, Math.floor((right - left) / 34))));
   ctx.save(); ctx.lineCap = "round";
   for (let i = 0; i < n; i += every) {
     const d = opt.dirs[i]; if (!valid(d)) continue;
-    const x = xs.getPixelForValue(i), y = top - 12, ang = (d + 180) * Math.PI / 180, L2 = 7, dx = Math.sin(ang) * L2, dy = -Math.cos(ang) * L2;
+    const x = xs.getPixelForValue(i), y = top - 12, ang = d * Math.PI / 180, L2 = 7, dx = Math.sin(ang) * L2, dy = -Math.cos(ang) * L2;
     ctx.strokeStyle = opt.color || "#00e5c8"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(x + dx, y + dy);
     const a1 = ang + Math.PI * 0.78, a2 = ang - Math.PI * 0.78, hx = x + dx, hy = y + dy;
     ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a1) * 4.5, hy - Math.cos(a1) * 4.5); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a2) * 4.5, hy - Math.cos(a2) * 4.5); ctx.stroke();
@@ -357,115 +357,82 @@ function renderLegend(v) {
   $("maplegend").innerHTML = c.edges.map((e, i) => `<div><div class="sw2 ${lim !== null && e === lim ? "lim" : ""}" style="background:${c.colors[i]}" title="${e}${i + 1 < c.edges.length ? "–" + c.edges[i + 1] : "+"} ${c.unit}"></div>
     <div class="tk">${i + 1 < c.edges.length ? e : `${e}+ <span class="unit">${c.unit}</span>`}</div></div>`).join("");
 }
-function sample(vals, ix, iy, nx, ny, cell, fill) {   // bilinear on the grid, ignoring land (null) points; optional nearest-water fill
+// ---------- ocean map: images drawn by the hourly job (mapplots.py) ----------
+function sample(vals, ix, iy, nx, ny, cell) {   // bilinear on the grid, ignoring land (null) points, else nearest water point
   const x0 = Math.floor(ix), y0 = Math.floor(iy), fx = ix - x0, fy = iy - y0; let a = 0, w = 0;
   [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([dx, dy]) => { const x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x >= nx || y >= ny) return;
     const v = vals[cell(x, y)]; if (!valid(v)) return; const ww = (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy); a += v * ww; w += ww; });
-  if (w > 0.2) return a / w;
-  if (!fill) return null;
-  let best = null, bd = 9;   // nearest water point within ~1.5 cells, so color reaches the coastline before the land mask trims it
-  for (let y = Math.round(iy) - 2; y <= Math.round(iy) + 2; y++) for (let x = Math.round(ix) - 2; x <= Math.round(ix) + 2; x++) {
-    if (x < 0 || y < 0 || x >= nx || y >= ny) continue; const v = vals[cell(x, y)]; if (!valid(v)) continue;
-    const d = (x - ix) ** 2 + (y - iy) ** 2; if (d < bd && d <= 2.3) { bd = d; best = v; } }
-  return best;
+  return w > 0.2 ? a / w : null;
 }
-const merc = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
-const imerc = y => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) * 180 / Math.PI;
-const OCEAN = new Set(["wave_height", "wave_period", "sst", "current_kt"]);
-function gridInfo() {
-  const G = B.G; if (B.gi && B.gi.G === G) return B.gi;
-  const lats = [...new Set(G.lat)].sort((a, b) => b - a), lons = [...new Set(G.lon)].sort((a, b) => a - b);
-  const idx = new Map(G.lat.map((la, i) => [la + "," + G.lon[i], i])), h = G.step / 2;
-  const N = lats[0] + h, Sx = lats[lats.length - 1] - h, Wl = lons[0] - h, E = lons[lons.length - 1] + h;
-  const W = Math.min(1400, lons.length * 44), H = Math.round(W * (merc(N) - merc(Sx)) / ((E - Wl) * Math.PI / 180));
-  B.gi = { G, lats, lons, nx: lons.length, ny: lats.length, cell: (x, y) => idx.get(lats[y] + "," + lons[x]), N, S: Sx, W: Wl, E, cw: W, ch: H,
-    toPx: (lat, lon) => [(lon - Wl) / (E - Wl) * W, (merc(N) - merc(lat)) / (merc(N) - merc(Sx)) * H], bounds: [[Sx, Wl], [N, E]] };
-  B.frames = {};
-  return B.gi;
+const MAPNOTE = {
+  wind_kt: "Wind barbs point into the wind, toward where it's coming from (half barb 5 kt, full barb 10 kt, flag 50 kt).",
+  gust_kt: "Colors are gusts; barbs show the sustained wind and point toward where it's coming from.",
+  wave_height: "Arrows point toward where the waves are coming from.",
+  wave_period: "Arrows point toward where the waves are coming from.",
+  current_kt: "Current arrows are the exception: they point where the water is flowing (oceanographic convention).",
+  sst: "",
+};
+function mapView() { return B.maps && B.maps.views[$("mapview").value]; }
+function fillMapVars() {
+  const v = mapView(); if (!v) return;
+  const cur = $("mapvar").value, names = { wave_height: "Wave height (ft)", wave_period: "Wave period (s)", wind_kt: "Wind (kt)", gust_kt: "Gusts (kt)", sst: "Water temp (°F)", current_kt: "Current (kt)" };
+  $("mapvar").innerHTML = Object.keys(v.files).map(k => `<option value="${k}">${names[k] || k}</option>`).join("");
+  if (v.files[cur]) $("mapvar").value = cur;
 }
-function renderFrame(v, ti) {
-  const key = v + ":" + ti; B.frames = B.frames || {};
-  if (B.frames[key]) return B.frames[key];
-  const G = B.G, gi = gridInfo(), r = CLASSES[v], vals = G.fields[v] && G.fields[v][ti], ocean = OCEAN.has(v);
-  const cv = document.createElement("canvas"); cv.width = gi.cw; cv.height = gi.ch;
-  const ctx = cv.getContext("2d"), img = ctx.createImageData(gi.cw, gi.ch), mN = merc(gi.N), mS = merc(gi.S);
-  if (vals) for (let y = 0; y < gi.ch; y++) {
-    const lat = imerc(mN - (y + 0.5) / gi.ch * (mN - mS)), iy = (gi.lats[0] - lat) / G.step;
-    for (let x = 0; x < gi.cw; x++) {
-      const lon = gi.W + (x + 0.5) / gi.cw * (gi.E - gi.W), ix = (lon - gi.lons[0]) / G.step;
-      const val = sample(vals, ix, iy, gi.nx, gi.ny, gi.cell, ocean); if (!valid(val)) continue;
-      const c = hex(r.colors[classOf(r, val)]), p = (y * gi.cw + x) * 4; img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = 150;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  if (ocean && B.coast && B.coast.land) {   // cut the land out along the Natural Earth coastline
-    ctx.globalCompositeOperation = "destination-out"; ctx.beginPath();
-    const polys = B.coast.land.type === "Polygon" ? [B.coast.land.coordinates] : B.coast.land.coordinates;
-    polys.forEach(poly => poly.forEach(ring => ring.forEach(([lo, la], i) => { const [x, y] = gi.toPx(la, lo); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); })));
-    ctx.fill("evenodd"); ctx.globalCompositeOperation = "source-over";
-  }
-  const dv = r.dir && G.fields[r.dir] && G.fields[r.dir][ti];
-  if (dv && vals) {
-    ctx.lineCap = "round";
-    const L2 = gi.cw / gi.nx * 0.32;
-    for (let y = 0; y < gi.ny; y++) for (let x = 0; x < gi.nx; x++) {
-      const i = gi.cell(x, y), d = dv[i]; if (!valid(d) || !valid(vals[i])) continue;
-      const [cx, cy] = gi.toPx(gi.lats[y], gi.lons[x]);
-      const ang = (r.to ? d : d + 180) * Math.PI / 180, dx = Math.sin(ang) * L2, dy = -Math.cos(ang) * L2;
-      const a1 = ang + Math.PI * 0.8, a2 = ang - Math.PI * 0.8, hl = L2 * 0.5, hx = cx + dx, hy = cy + dy;
-      for (const [col, lw] of [["rgba(13,6,36,.6)", 4], ["#fff", 2]]) {
-        ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(cx - dx, cy - dy); ctx.lineTo(hx, hy);
-        ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a1) * hl, hy - Math.cos(a1) * hl); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a2) * hl, hy - Math.cos(a2) * hl); ctx.stroke();
-      }
-    }
-  }
-  return (B.frames[key] = cv.toDataURL());
+function renderLegendM(v) {
+  const c = (B.maps && B.maps.classes[v]) || CLASSES[v]; if (!c) return;
+  const t = thresholds(), lim = CLASSES[v] && CLASSES[v].limKey ? t[CLASSES[v].limKey] : null;
+  $("maplegend").innerHTML = c.edges.map((e, i) => `<div><div class="sw2 ${lim !== null && e === lim ? "lim" : ""}" style="background:${c.colors[i]}"></div>
+    <div class="tk">${i + 1 < c.edges.length ? e : `${e}+ <span class="unit">${c.unit}</span>`}</div></div>`).join("");
 }
 function drawMap() {
-  const G = B.G; if (!G || !window.L || !B.map) return;
-  const v = $("mapvar").value, ti = +$("maptime").value;
-  $("maptimel").textContent = G.times[ti] ? hourLabel(G.times[ti]) : "";
-  if (v === "none") { if (B.overlay) { B.map.removeLayer(B.overlay); B.overlay = null; } $("maplegend").innerHTML = ""; $("mapsrc").textContent = "Tap the map for a value."; return; }
-  renderLegend(v);
-  $("mapsrc").textContent = `${(v === "wind_kt" || v === "gust_kt") ? G.models.wind : G.models.ocean}. Arrows show where it's heading${CLASSES[v].to ? "" : " (it comes from the tail)"}. White outline = your limit. Tap the map for the exact value.`;
-  const url = renderFrame(v, ti), gi = gridInfo();
-  if (B.overlay) B.overlay.setUrl(url); else B.overlay = L.imageOverlay(url, gi.bounds, { opacity: 1, interactive: false }).addTo(B.map);
+  const view = mapView(); if (!view) return;
+  const v = $("mapvar").value, ti = Math.min(+$("maptime").value, view.files[v].length - 1);
+  $("maptimel").textContent = B.maps.times[ti] ? hourLabel(B.maps.times[ti]) : "";
+  $("mapimg").src = `data/maps/${B.id}/${view.files[v][ti]}?g=${encodeURIComponent(B.maps.generated)}`;
+  renderLegendM(v);
+  $("mapsrc").textContent = `${MAPNOTE[v] || ""} White outline in the key = your limit. Tap the map for the exact value. Shoreline: ${B.maps.coast_source}.`;
+  $("maptip").hidden = true;
+}
+function preload() {   // fetch the current animation's frames ahead so playback is smooth on a phone
+  const view = mapView(); if (!view) return; const v = $("mapvar").value;
+  (B.pre = B.pre || {});
+  view.files[v].forEach(f => { const u = `data/maps/${B.id}/${f}?g=${encodeURIComponent(B.maps.generated)}`; if (!B.pre[u]) { const i = new Image(); i.src = u; B.pre[u] = i; } });
 }
 function togglePlay(force) {
   const btn = $("mapplay"), play = force !== undefined ? force : !B.timer;
   if (B.timer) { clearInterval(B.timer); B.timer = null; }
-  if (play && B.G) {
+  if (play && mapView()) {
+    preload();
     B.timer = setInterval(() => {
       if ($("boatmain").hidden || document.hidden) return togglePlay(false);
-      const n = B.G.times.length; $("maptime").value = (+$("maptime").value + 1) % n; drawMap();
+      const n = B.maps.times.length; $("maptime").value = (+$("maptime").value + 1) % n; drawMap();
     }, +$("mapspeed").value);
   }
   btn.textContent = B.timer ? "❚❚ Pause" : "▶ Play"; btn.setAttribute("aria-pressed", String(!!B.timer));
 }
 function initMap() {
-  if (B.map || !window.L) return;
-  const esri = p => `https://server.arcgisonline.com/ArcGIS/rest/services/${p}/MapServer/tile/{z}/{y}/{x}`, att = "Tiles © Esri — Maxar, Earthstar Geographics, GEBCO, NOAA, Garmin";
-  const sat = L.layerGroup([L.tileLayer(esri("World_Imagery"), { maxZoom: 18, attribution: att }), L.tileLayer(esri("Reference/World_Boundaries_and_Places"), { maxZoom: 18, opacity: 0.8 })]);
-  const ocean = L.layerGroup([L.tileLayer(esri("Ocean/World_Ocean_Base"), { maxZoom: 13, attribution: att }), L.tileLayer(esri("Ocean/World_Ocean_Reference"), { maxZoom: 13 })]);
-  const dark = L.tileLayer(esri("Canvas/World_Dark_Gray_Base"), { maxZoom: 16, attribution: att });
-  B.map = L.map("bmap", { zoomControl: true, layers: [sat] }).setView([34.25, -77.55], 9);
-  L.control.layers({ "Satellite": sat, "Ocean depth": ocean, "Dark": dark }, null, { position: "topright" }).addTo(B.map);
-  Object.values(B.M.points).forEach(p => L.circleMarker([p.lat, p.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#ff2e88", fillOpacity: 1 }).bindTooltip(p.name, { permanent: true, direction: "right", className: "pt-label" }).addTo(B.map));
-  Object.values(B.M.buoys).forEach(b => b.lat && L.circleMarker([b.lat, b.lon], { radius: 6, color: "#0d0624", weight: 2, fillColor: "#ffd23f", fillOpacity: 1 }).bindTooltip(`Buoy ${b.id} · ${b.name}`).addTo(B.map));
-  if (B.G) { $("maptime").max = Math.max(0, B.G.times.length - 1); }
+  if (B.mapInit || !B.maps) return; B.mapInit = true;
+  fillMapVars();
+  $("maptime").max = Math.max(0, B.maps.times.length - 1);
   $("maptime").addEventListener("input", () => { togglePlay(false); drawMap(); });
-  $("mapvar").addEventListener("change", drawMap);
+  $("mapvar").addEventListener("change", () => { drawMap(); if (B.timer) preload(); });
+  $("mapview").addEventListener("change", () => { fillMapVars(); drawMap(); if (B.timer) preload(); });
   $("mapplay").addEventListener("click", () => togglePlay());
   $("mapspeed").addEventListener("change", () => { if (B.timer) togglePlay(true); });
-  B.map.on("click", e => {
-    const G = B.G; if (!G) return; const v = $("mapvar").value === "none" ? "wave_height" : $("mapvar").value, ti = +$("maptime").value, c = CLASSES[v], gi = gridInfo();
-    const iy = (gi.lats[0] - e.latlng.lat) / G.step, ix = (e.latlng.lng - gi.lons[0]) / G.step;
-    const val = sample(G.fields[v][ti], ix, iy, gi.nx, gi.ny, gi.cell, OCEAN.has(v));
-    const d = c.dir && G.fields[c.dir] ? sample(G.fields[c.dir][ti], ix, iy, gi.nx, gi.ny, gi.cell, true) : null;
-    const name = $("mapvar").selectedOptions[0].textContent.replace(/ \(.*\)/, "");
-    L.popup({ className: "maptip", closeButton: false }).setLatLng(e.latlng)
-      .setContent(valid(val) ? `${name}: <b>${val.toFixed(v === "current_kt" ? 2 : 1)} ${c.unit}</b>${valid(d) ? ` · ${c.to ? "toward" : "from"} ${compass(d)}` : ""}<br><span style="font-weight:400">${hourLabel(G.times[ti])}</span>` : "No data here (land)")
-      .openOn(B.map);
+  $("mapimg").addEventListener("click", e => {
+    const view = mapView(), G = B.G; if (!view || !G) return;
+    const r = e.currentTarget.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+    const [w, s, east, n] = view.box, lon = w + fx * (east - w), lat = n - fy * (n - s);
+    const v = $("mapvar").value, ti = +$("maptime").value, c = B.maps.classes[v];
+    const lats = [...new Set(G.lat)].sort((a, b) => b - a), lons = [...new Set(G.lon)].sort((a, b) => a - b), idx = new Map(G.lat.map((la, i) => [la + "," + G.lon[i], i]));
+    const cell = (x, y) => idx.get(lats[y] + "," + lons[x]), iy = (lats[0] - lat) / G.step, ix = (lon - lons[0]) / G.step;
+    const gti = Math.max(0, G.times.indexOf(B.maps.times[ti]));
+    const val = sample(G.fields[v][gti], ix, iy, lons.length, lats.length, cell);
+    const d = c.dir && G.fields[c.dir] ? sample(G.fields[c.dir][gti], ix, iy, lons.length, lats.length, cell) : null;
+    const tip = $("maptip");
+    tip.innerHTML = valid(val) ? `${esc(c.label)}: ${val.toFixed(v === "current_kt" ? 2 : 1)} ${esc(c.unit)}${valid(d) ? ` · ${v === "current_kt" ? "toward" : "from"} ${compass(d)}` : ""}` : "Land — no ocean data";
+    tip.style.left = (fx * 100) + "%"; tip.style.top = (fy * 100) + "%"; tip.hidden = false;
   });
   drawMap();
 }
@@ -516,7 +483,7 @@ async function load() {
     B.M = await (await fetch(`data/marine_${m.id}.json?t=` + Date.now(), { cache: "no-store" })).json();
     try { B.W = await (await fetch(`data/${B.M.wind_location}.json?t=` + Date.now(), { cache: "no-store" })).json(); } catch (e) { B.W = null; }
     try { B.G = await (await fetch(`data/marine_grid_${m.id}.json?t=` + Date.now(), { cache: "no-store" })).json(); } catch (e) { B.G = null; }
-    try { B.coast = await (await fetch(`data/coast_${m.id}.json`)).json(); } catch (e) { B.coast = null; }
+    try { B.maps = await (await fetch(`data/maps/${m.id}/manifest.json?t=` + Date.now(), { cache: "no-store" })).json(); } catch (e) { B.maps = null; }
   } catch (e) {
     $("bwarn").innerHTML = `<div class="warn"><b>Couldn't load the boating data</b> (${esc(e.message)}). It's built by the hourly GitHub Actions job; run it once after adding marine.json.</div>`;
     return;
@@ -525,7 +492,7 @@ async function load() {
   renderThresholds(); renderAll(); initMap(); loadAlerts();
 }
 
-window.BOAT = { show() { if (!B.loaded) load(); else { renderAll(); if (B.map) setTimeout(() => B.map.invalidateSize(), 50); } } };
+window.BOAT = { show() { if (!B.loaded) load(); else { renderAll();  } } };
 document.querySelectorAll("input[name=wmode], input[name=vwin], #biascorr").forEach(r => r.addEventListener("change", () => { if (B.loaded && !$("boatmain").hidden) renderAll(); }));
 if (!$("boatmain").hidden) window.BOAT.show();
 setInterval(() => { if (B.loaded) { B.loaded = false; if (!$("boatmain").hidden) load(); } }, 30 * 60 * 1000);

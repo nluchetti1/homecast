@@ -283,7 +283,7 @@ def build_grid(cfg, tz):
                 row.append(None if x is None or (ocean and on_land[j]) else round(fn(x), nd))
             rows.append(row)
         return rows
-    return dict(generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), lat=lats, lon=lons, step=g["step"],
+    return dict(generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), lat=lats, lon=lons, step=g["step"], config=g,
                 times=[to_local(utc[i]) for i in idx], frame_hours=step_h,
                 fields=dict(wave_height=field(mar, "wave_height", lambda m: m * M2FT),
                             wave_period=field(mar, "wave_period"),
@@ -350,7 +350,7 @@ def main():
             age_h = 999
             if old.get("generated"):
                 age_h = (datetime.now(timezone.utc) - datetime.strptime(old["generated"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() / 3600
-            if age_h >= cfg["grid"].get("every_hours", 6) - 0.25:
+            if age_h >= cfg["grid"].get("every_hours", 6) - 0.25 or old.get("config") != cfg["grid"]:
                 save(gp, build_grid(cfg, ZoneInfo(cfg.get("tz", "America/New_York"))))
             log("marine ok", cfg["id"])
         except Exception as e:

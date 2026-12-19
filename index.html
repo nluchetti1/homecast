@@ -13,7 +13,6 @@
 <title>Ambrosia Wx — Skill-Weighted Model Blend</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root {
     color-scheme: dark;
@@ -224,9 +223,9 @@
 
   <div class="charts">
     <div class="card"><h2 id="bprobh">Chance of seas over 3 ft</h2><div class="chartbox"><canvas id="b_prob"></canvas></div><p class="sub" id="bprobnote"></p></div>
-    <div class="card"><h2>Wave height ft <span class="sub" style="font-family:Barlow">· arrows = direction waves travel</span></h2><div class="chartbox"><canvas id="b_hs"></canvas></div></div>
+    <div class="card"><h2>Wave height ft <span class="sub" style="font-family:Barlow">· arrows point to where the waves come from</span></h2><div class="chartbox"><canvas id="b_hs"></canvas></div></div>
     <div class="card"><h2>Wave period s (mean)</h2><div class="chartbox"><canvas id="b_tp"></canvas></div></div>
-    <div class="card"><h2>Wind at the inlet kt <span class="sub" style="font-family:Barlow">· arrows = direction wind blows</span></h2><div class="chartbox"><canvas id="b_wind"></canvas></div></div>
+    <div class="card"><h2>Wind at the inlet kt <span class="sub" style="font-family:Barlow">· arrows point to where the wind comes from</span></h2><div class="chartbox"><canvas id="b_wind"></canvas></div></div>
     <div class="card"><h2 id="btideh">Tide ft (MLLW)</h2><div class="chartbox"><canvas id="b_tide"></canvas></div></div>
   </div>
 
@@ -241,7 +240,6 @@
   .stripday { font-size: 12px; color: var(--ink-2); height: 16px; white-space: nowrap; }
   .key { display:flex; flex-wrap:wrap; gap: 6px 14px; font-size: 13px; margin-top: 8px; }
   .key span::before { content:""; display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:6px; vertical-align:-2px; background: var(--c); }
-  #bmap { height: 460px; border-radius: 10px; background: #0d0624; }
   .maprow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom: 10px; }
   .maprow input[type=range] { flex: 1 1 220px; accent-color: var(--teal); }
   .legend2 { display:grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); max-width: 720px; margin: 2px 0 6px; }
@@ -250,29 +248,26 @@
   .legend2 .tk { font-size: 13px; color: var(--ink); padding-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .legend2 .lim { outline: 2px solid #fff; outline-offset: -2px; }
   .legend2 .unit { color: var(--ink-2); }
-  .maptip .leaflet-popup-content-wrapper, .maptip .leaflet-popup-tip { background: #1e1042; color: #fff; border: 1px solid #ff2e88; }
-  .maptip .leaflet-popup-content { font: 600 14px Barlow, system-ui, sans-serif; margin: 10px 12px; }
+  .mapwrap { position: relative; border-radius: 10px; overflow: hidden; background: #13233d; }
+  #mapimg { display:block; width: 100%; height: auto; cursor: crosshair; }
+  #maptip { position: absolute; transform: translate(-50%, calc(-100% - 10px)); background: #1e1042; color: #fff; border: 1px solid #ff2e88; border-radius: 8px; padding: 6px 10px; font: 600 14px Barlow, system-ui, sans-serif; pointer-events: none; white-space: nowrap; }
+  #maptip::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 10px; height: 10px; background: #1e1042; border-right: 1px solid #ff2e88; border-bottom: 1px solid #ff2e88; transform: translateX(-50%) rotate(45deg); }
   .thr { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 14px; }
   .thr label { display:flex; justify-content: space-between; align-items:center; gap: 8px; font-size: 14px; }
   .thr input { width: 80px; background: var(--panel-2); color: var(--ink); border:1px solid var(--line); border-radius: 8px; padding: 8px; font: 16px Barlow, system-ui, sans-serif; }
-  .leaflet-container { font: 13px Barlow, system-ui, sans-serif; }
   .bigv { font-family: Audiowide, sans-serif; font-size: 24px; line-height: 1.2; }
   .nowg { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px 18px; }
   .nowi { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
   .nowi .lbl { margin-bottom: 4px; }
   .pt-label { background: rgba(13,6,36,.85); color: #fff; border: 0; box-shadow: none; font-weight: 600; }
   .pt-label::before { display: none; }
-  .leaflet-control-layers { background: rgba(13,6,36,.9); color: #fff; border-radius: 8px; }
-  @media (max-width: 600px) { #bmap { height: 380px; } .legend2 .tk { font-size: 11px; } #bdays .temps { gap: 14px; } #bdays .big { font-size: 28px; } }
+  @media (max-width: 600px) { .legend2 .tk { font-size: 11px; } #bdays .temps { gap: 14px; } #bdays .big { font-size: 28px; } }
 </style>
   <section class="card">
     <h2>Ocean map</h2>
     <div class="maprow">
-      <select id="mapvar" aria-label="Map variable">
-        <option value="wave_height">Wave height (ft)</option><option value="none">No overlay</option><option value="wave_period">Wave period (s)</option>
-        <option value="wind_kt">Wind (kt)</option><option value="gust_kt">Gusts (kt)</option>
-        <option value="sst">Water temp (°F)</option><option value="current_kt">Current (kt)</option>
-      </select>
+      <select id="mapview" aria-label="Map area"><option value="inlet">Topsail close-up</option><option value="bay">Onslow Bay</option></select>
+      <select id="mapvar" aria-label="Map variable"></select>
       <button id="mapplay" class="ghost" aria-pressed="false" style="color:var(--ink)">▶ Play</button>
       <select id="mapspeed" aria-label="Animation speed"><option value="1100">Slow</option><option value="650" selected>Normal</option><option value="350">Fast</option></select>
       <input type="range" id="maptime" min="0" max="0" value="0" aria-label="Map time">
@@ -280,7 +275,7 @@
     </div>
     <div id="maplegend" class="legend2" aria-label="Map color key"></div>
     <div class="sub" id="mapsrc" style="margin-bottom:8px"></div>
-    <div id="bmap"></div>
+    <div class="mapwrap"><img id="mapimg" alt="Ocean forecast map" decoding="async"><div id="maptip" hidden></div></div>
   </section>
 
   <section class="card">
@@ -302,7 +297,6 @@
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
 "use strict";
