@@ -6,19 +6,19 @@
     "points": [
       {
         "id": "inlet",
-        "name": "Inlet bar",
+        "name": "Topsail Inlet bar",
         "lat": 34.338,
         "lon": -77.658
       },
       {
         "id": "2mi",
-        "name": "2 mi out",
+        "name": "2 mi off Topsail Inlet",
         "lat": 34.3158,
         "lon": -77.6355
       },
       {
         "id": "5mi",
-        "name": "5 mi out",
+        "name": "5 mi off Topsail Inlet",
         "lat": 34.2826,
         "lon": -77.6017
       }
@@ -63,15 +63,16 @@
     ],
     "grid": {
       "lat": [
-        34.0,
-        34.6
+        33.5,
+        35.0
       ],
       "lon": [
-        -78.0,
-        -77.2
+        -78.5,
+        -76.3
       ],
-      "step": 0.05,
-      "every_hours": 6
+      "step": 0.0833,
+      "every_hours": 8,
+      "frame_hours": 2
     },
     "thresholds": {
       "wave_good": 2.5,
