@@ -37,6 +37,14 @@ jobs:
           TEMPEST_TOKEN: ${{ secrets.TEMPEST_TOKEN }}
         run: python fetch.py
 
+      - name: Restore rendered maps
+        uses: actions/cache@v4
+        with:
+          path: data/maps
+          key: maps-v1-${{ hashFiles('data/marine_grid_*.json', 'mapplots.py') }}
+      - name: Render ocean maps
+        run: python mapplots.py
+
       - name: Commit data
         run: |
           git config user.name "ambrosia-wx-bot"
@@ -54,6 +62,7 @@ jobs:
           mkdir -p _site/data
           cp index.html boat.js sw.js manifest.webmanifest apple-touch-icon.png _site/
           cp data/locations.json _site/data/
+          if [ -d data/maps ]; then cp -r data/maps _site/data/; fi
           for f in data/*.json; do
             case "$(basename "$f")" in archive_*|refs_cache.json|tempest_*|locations.json) ;; *) cp "$f" _site/data/ ;; esac
           done
