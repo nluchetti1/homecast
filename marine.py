@@ -216,6 +216,28 @@ def zone_forecast(zone):
 
 
 # ---------------------------------------------------------------- map grid
+NE_LAND = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_land.geojson"
+
+
+def coast(cfg):
+    """Natural Earth 1:10m land, clipped to the map box and simplified. Built once and kept in data/coast_<id>.json."""
+    path = os.path.join(OUT_DIR, f"coast_{cfg['id']}.json")
+    g = cfg["grid"]
+    old = load(path, {})
+    if old.get("bbox") == [g["lon"][0], g["lat"][0], g["lon"][1], g["lat"][1]]:
+        return old
+    from shapely.geometry import shape, box, mapping
+    from shapely.ops import unary_union
+    r = S.get(NE_LAND, timeout=180); r.raise_for_status()
+    bb = box(g["lon"][0] - 0.2, g["lat"][0] - 0.2, g["lon"][1] + 0.2, g["lat"][1] + 0.2)
+    parts = [shape(f["geometry"]).intersection(bb) for f in r.json()["features"] if shape(f["geometry"]).intersects(bb)]
+    land = unary_union(parts).simplify(0.002)
+    out = dict(bbox=[g["lon"][0], g["lat"][0], g["lon"][1], g["lat"][1]], source="Natural Earth 1:10m land",
+               land=json.loads(json.dumps(mapping(land))))
+    save(path, out)
+    return out
+
+
 def build_grid(cfg, tz):
     g = cfg["grid"]
     lats, lons = [], []
@@ -223,34 +245,56 @@ def build_grid(cfg, tz):
     while a <= g["lat"][1] + 1e-9:
         o = g["lon"][0]
         while o <= g["lon"][1] + 1e-9:
-            lats.append(round(a, 3)); lons.append(round(o, 3)); o += g["step"]
+            lats.append(round(a, 4)); lons.append(round(o, 4)); o += g["step"]
         a += g["step"]
-    q = dict(latitude=",".join(map(str, lats)), longitude=",".join(map(str, lons)), forecast_days=4, timezone="GMT")
-    mar = get_json("https://marine-api.open-meteo.com/v1/marine",
-                   dict(q, hourly="wave_height,wave_period,wave_direction,sea_surface_temperature,ocean_current_velocity,ocean_current_direction"))
-    wnd = get_json("https://api.open-meteo.com/v1/forecast",
-                   dict(q, hourly="wind_speed_10m,wind_direction_10m,wind_gusts_10m", models="gfs_seamless", wind_speed_unit="kn"))
-    if isinstance(mar, dict):
-        mar = [mar]
-    if isinstance(wnd, dict):
-        wnd = [wnd]
+    # land points: the marine API snaps them to the nearest sea cell, which is what painted waves over land
+    try:
+        from shapely.geometry import shape, Point
+        land = shape(coast(cfg)["land"])
+        on_land = [land.contains(Point(lo, la)) for la, lo in zip(lats, lons)]
+    except Exception as e:
+        log("coast mask failed", e); on_land = [False] * len(lats)
+
+    def multi(url, params, chunk=250):
+        out = []
+        for i in range(0, len(lats), chunk):
+            q = dict(params, latitude=",".join(map(str, lats[i:i + chunk])), longitude=",".join(map(str, lons[i:i + chunk])),
+                     forecast_days=4, timezone="GMT")
+            j = get_json(url, q, tries=4, timeout=120)
+            out += j if isinstance(j, list) else [j]
+        return out
+
+    mar = multi("https://marine-api.open-meteo.com/v1/marine",
+                dict(hourly="wave_height,wave_period,wave_direction,sea_surface_temperature,ocean_current_velocity,ocean_current_direction"))
+    wnd = multi("https://api.open-meteo.com/v1/forecast",
+                dict(hourly="wind_speed_10m,wind_direction_10m,wind_gusts_10m", models="gfs_seamless", wind_speed_unit="kn"))
     utc = mar[0]["hourly"]["time"]
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:00")
-    idx = [i for i, t in enumerate(utc) if t >= now and i % 3 == 0][:25]
+    step_h = g.get("frame_hours", 2)
+    idx = [i for i, t in enumerate(utc) if t >= now][:72 + 1:step_h]
     to_local = lambda t: datetime.strptime(t, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc).astimezone(tz).strftime("%Y-%m-%dT%H:00")
-    def field(src, v, fn=lambda x: x, nd=1):
-        return [[None if (x := p["hourly"].get(v, [None] * len(utc))[i]) is None else round(fn(x), nd) for p in src] for i in idx]
+
+    def field(src, v, fn=lambda x: x, nd=1, ocean=True):
+        rows = []
+        for i in idx:
+            row = []
+            for j, p in enumerate(src):
+                x = p["hourly"].get(v, [None] * len(utc))[i]
+                row.append(None if x is None or (ocean and on_land[j]) else round(fn(x), nd))
+            rows.append(row)
+        return rows
     return dict(generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), lat=lats, lon=lons, step=g["step"],
-                times=[to_local(utc[i]) for i in idx],
+                times=[to_local(utc[i]) for i in idx], frame_hours=step_h,
                 fields=dict(wave_height=field(mar, "wave_height", lambda m: m * M2FT),
                             wave_period=field(mar, "wave_period"),
                             wave_direction=field(mar, "wave_direction", nd=0),
                             sst=field(mar, "sea_surface_temperature", lambda c: c * 9 / 5 + 32),
                             current_kt=field(mar, "ocean_current_velocity", lambda k: k / 1.852, nd=2),
                             current_dir=field(mar, "ocean_current_direction", nd=0),
-                            wind_kt=field(wnd, "wind_speed_10m"), wind_dir=field(wnd, "wind_direction_10m", nd=0),
-                            gust_kt=field(wnd, "wind_gusts_10m")),
-                models=dict(ocean="Open-Meteo marine best match (MFWAM / Météo-France currents)", wind="GFS seamless (HRRR first 48 h)"))
+                            wind_kt=field(wnd, "wind_speed_10m", ocean=False), wind_dir=field(wnd, "wind_direction_10m", nd=0, ocean=False),
+                            gust_kt=field(wnd, "wind_gusts_10m", ocean=False)),
+                models=dict(ocean="Open-Meteo marine best match (MFWAM / Météo-France currents), land masked with Natural Earth 1:10m",
+                            wind="GFS seamless (HRRR first 48 h)"))
 
 
 # ---------------------------------------------------------------- main
