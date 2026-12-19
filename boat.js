@@ -237,17 +237,40 @@ function renderWindows(rows) {
   $("bwindows").innerHTML = out.join("");
 }
 
-// Row of arrows along the top of a chart, pointing toward where the wind or waves come FROM (same convention as wind barbs).
+// Direction row along the top of a chart, with the "from" compass label under each mark.
+//  Arrows point the way wind/waves are moving (up arrow = from the south); the label names the "from" direction.
+//  (drawBarb is kept for opt.kind === "barb" but no chart uses it.)
+function drawBarb(ctx, x, y, from, kt, color) {
+  const a = from * Math.PI / 180, ux = Math.sin(a), uy = -Math.cos(a);   // unit vector toward the source
+  const Ls = 20, tipx = x + ux * Ls, tipy = y + uy * Ls;
+  const px = -uy, py = ux;                                               // clockwise side of the staff (Northern Hemisphere)
+  ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.arc(x, y, 2.2, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tipx, tipy); ctx.stroke();
+  let s = Math.round(kt / 5) * 5, pos = 0;
+  const fl = 10, step = 4;
+  const at = p => [tipx - ux * p, tipy - uy * p];
+  while (s >= 50) { const [bx, by] = at(pos), [cx, cy] = at(pos + 5); ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + px * fl + ux * 2, by + py * fl + uy * 2); ctx.lineTo(cx, cy); ctx.closePath(); ctx.fill(); pos += 7; s -= 50; }
+  while (s >= 10) { const [bx, by] = at(pos); ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + px * fl + ux * 3, by + py * fl + uy * 3); ctx.stroke(); pos += step; s -= 10; }
+  if (s >= 5) { if (pos === 0) pos = step; const [bx, by] = at(pos); ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + px * fl / 2 + ux * 1.5, by + py * fl / 2 + uy * 1.5); ctx.stroke(); }
+}
+function drawMoveArrow(ctx, x, y, from, color) {
+  const a = (from + 180) * Math.PI / 180, L2 = 8, dx = Math.sin(a) * L2, dy = -Math.cos(a) * L2, hx = x + dx, hy = y + dy;
+  ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(hx, hy);
+  const a1 = a + Math.PI * 0.78, a2 = a - Math.PI * 0.78;
+  ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a1) * 5, hy - Math.cos(a1) * 5); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a2) * 5, hy - Math.cos(a2) * 5); ctx.stroke();
+}
 const dirArrows = { id: "dirArrows", afterDatasetsDraw(c, _a, opt) {
   if (!opt || !opt.dirs) return;
-  const { ctx, chartArea: { left, right, top } } = c, xs = c.scales.x, n = opt.dirs.length, every = Math.max(1, Math.ceil(n / Math.max(6, Math.floor((right - left) / 34))));
-  ctx.save(); ctx.lineCap = "round";
+  const { ctx, chartArea: { left, right, top } } = c, xs = c.scales.x, n = opt.dirs.length;
+  const every = Math.max(1, Math.ceil(n / Math.max(5, Math.floor((right - left) / 46))));
+  ctx.save(); ctx.lineCap = "round"; ctx.textAlign = "center"; ctx.font = "600 11px Barlow, system-ui, sans-serif";
   for (let i = 0; i < n; i += every) {
     const d = opt.dirs[i]; if (!valid(d)) continue;
-    const x = xs.getPixelForValue(i), y = top - 12, ang = d * Math.PI / 180, L2 = 7, dx = Math.sin(ang) * L2, dy = -Math.cos(ang) * L2;
-    ctx.strokeStyle = opt.color || "#00e5c8"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(x + dx, y + dy);
-    const a1 = ang + Math.PI * 0.78, a2 = ang - Math.PI * 0.78, hx = x + dx, hy = y + dy;
-    ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a1) * 4.5, hy - Math.cos(a1) * 4.5); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(a2) * 4.5, hy - Math.cos(a2) * 4.5); ctx.stroke();
+    const x = xs.getPixelForValue(i), y = top - 30;
+    if (opt.kind === "barb") drawBarb(ctx, x, y, d, opt.speed[i] || 0, opt.color || "#ffd23f");
+    else drawMoveArrow(ctx, x, y, d, opt.color || "#00e5c8");
+    ctx.fillStyle = A.css("--ink"); ctx.fillText(compass(d), x, top - 6);
   }
   ctx.restore();
 } };
@@ -256,8 +279,8 @@ function chart(id, labels, datasets, o = {}) {
   if (B.charts[id]) B.charts[id].destroy();
   const txt = A.css("--ink-2"), grid = A.css("--grid");
   B.charts[id] = new Chart($(id), { type: o.type || "line", data: { labels, datasets }, plugins: [crosshair, dirArrows],
-    options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false }, layout: { padding: { top: o.dirs ? 22 : 0 } },
-      plugins: { dirArrows: o.dirs ? { dirs: o.dirs, color: o.dirColor } : false, legend: { display: !!o.legend, labels: { color: txt, boxWidth: 12, filter: it => !it.text.startsWith("_") } },
+    options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false }, layout: { padding: { top: o.dirs ? 52 : 0 } },
+      plugins: { dirArrows: o.dirs ? { dirs: o.dirs, color: o.dirColor, kind: o.dirKind, speed: o.speed } : false, legend: { display: !!o.legend, labels: { color: txt, boxWidth: 12, filter: it => !it.text.startsWith("_") } },
         tooltip: { backgroundColor: "#1e1042", borderColor: "#ff2e88", borderWidth: 1, filter: it => !it.dataset.label.startsWith("_") && valid(it.parsed.y),
           callbacks: { label: it => ` ${it.dataset.label}: ${o.fmt ? o.fmt(it.parsed.y) : it.parsed.y.toFixed(1)}` } } },
       scales: { x: { stacked: !!o.stacked, ticks: { color: txt, maxRotation: 0, autoSkip: true, maxTicksLimit: 9 }, grid: { color: grid } },
@@ -365,11 +388,11 @@ function sample(vals, ix, iy, nx, ny, cell) {   // bilinear on the grid, ignorin
   return w > 0.2 ? a / w : null;
 }
 const MAPNOTE = {
-  wind_kt: "Wind barbs point into the wind, toward where it's coming from (half barb 5 kt, full barb 10 kt, flag 50 kt).",
-  gust_kt: "Colors are gusts; barbs show the sustained wind and point toward where it's coming from.",
-  wave_height: "Arrows point toward where the waves are coming from.",
-  wave_period: "Arrows point toward where the waves are coming from.",
-  current_kt: "Current arrows are the exception: they point where the water is flowing (oceanographic convention).",
+  wind_kt: "Arrows point the way the wind is blowing (an up arrow = south wind). Tap for the \"from\" direction.",
+  gust_kt: "Colors are gusts; arrows point the way the wind is blowing (an up arrow = south wind).",
+  wave_height: "Arrows point the way the waves are moving (an up arrow = waves from the south). Tap for the \"from\" direction.",
+  wave_period: "Arrows point the way the waves are moving (an up arrow = waves from the south). Tap for the \"from\" direction.",
+  current_kt: "Arrows show which way the water is flowing.",
   sst: "",
 };
 function mapView() { return B.maps && B.maps.views[$("mapview").value]; }

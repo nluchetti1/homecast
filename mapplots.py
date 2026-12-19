@@ -6,9 +6,8 @@ Ocean map images for the Boating tab, drawn here instead of on map tiles.
   Falls back to Natural Earth 1:10m if GSHHG can't be fetched.
 * Fields come from data/marine_grid_<id>.json (built by marine.py). Ocean fields are filled a little way into
   the land-masked cells so the color reaches the real shoreline, then the land is painted over them.
-* Direction marks everywhere show where things come FROM: wind barbs (staff points into the wind, knots) and
-  arrows for waves that point toward the direction the waves come from. Currents are the one exception, and
-  their arrows point where the water flows (oceanographic convention), which the page states.
+* Direction marks: every arrow (wind, waves, currents) points the way things are moving, so an arrow pointing
+  up is a south wind. The tap readout and chart labels name the direction wind and waves come FROM.
 * Plain lon/lat axes with a cos(latitude) aspect, so a tap on the image maps straight back to lon/lat.
 
 Writes  _site-ready PNGs to data/maps/<id>/<view>_<var>_<frame>.png and data/maps/<id>/manifest.json.
@@ -27,8 +26,8 @@ SEQ = ["#16346b", "#1f6fb8", "#14a3a8", "#3ccf7a", "#ffd23f", "#ff8a3d", "#ff2e8
 CLASSES = {
     "wave_height": dict(edges=[0, 1, 2, 3, 4, 5, 6, 8], colors=SEQ, unit="ft", label="Wave height", dir="wave_direction", mark="arrow_from"),
     "wave_period": dict(edges=[0, 3, 4, 5, 6, 8, 10, 12], colors=SEQ[::-1], unit="s", label="Wave period", dir="wave_direction", mark="arrow_from"),
-    "wind_kt": dict(edges=[0, 5, 10, 15, 20, 25, 30, 35], colors=SEQ, unit="kt", label="Wind", dir="wind_dir", mark="barb", ocean=False),
-    "gust_kt": dict(edges=[0, 10, 15, 20, 25, 30, 35, 40], colors=SEQ, unit="kt", label="Wind gusts", dir="wind_dir", mark="barb", ocean=False, speed="wind_kt"),
+    "wind_kt": dict(edges=[0, 5, 10, 15, 20, 25, 30, 35], colors=SEQ, unit="kt", label="Wind", dir="wind_dir", mark="arrow_from", ocean=False),
+    "gust_kt": dict(edges=[0, 10, 15, 20, 25, 30, 35, 40], colors=SEQ, unit="kt", label="Wind gusts", dir="wind_dir", mark="arrow_from", ocean=False, speed="wind_kt"),
     "sst": dict(edges=[40, 50, 55, 60, 65, 70, 75, 80], colors=["#3d1a7a", "#16346b", "#1f6fb8", "#14a3a8", "#3ccf7a", "#ffd23f", "#ff8a3d", "#ff2e88"], unit="°F", label="Water temperature"),
     "current_kt": dict(edges=[0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3], colors=SEQ, unit="kt", label="Current", dir="current_dir", mark="arrow_to"),
 }
@@ -201,9 +200,12 @@ def render(cfg, G, marine_points, buoys):
                     else:
                         rad = np.radians(d)
                         # quiver's default angles="uv" draws (u, v) in screen space, so compass bearings stay true.
-                        # Waves: the arrow points to where they come FROM. Currents: Open-Meteo gives the direction
-                        # the water flows toward, and the arrow points that way (labeled on the page).
-                        u, v = np.sin(rad), np.cos(rad)
+                        # Arrows always show motion: waves (given as "from") are flipped to their travel direction;
+                        # currents are already given as the direction the water flows toward.
+                        if c["mark"] == "arrow_from":
+                            u, v = -np.sin(rad), -np.cos(rad)
+                        else:
+                            u, v = np.sin(rad), np.cos(rad)
                         m = ok[sub]
                         arts.append(ax.quiver(LON[sub][m], LAT[sub][m], u[sub][m], v[sub][m], color="white", zorder=7, pivot="middle",
                                               scale=20, width=0.0038, headwidth=4, headlength=4.5, headaxislength=4))
