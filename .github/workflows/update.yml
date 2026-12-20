@@ -42,6 +42,7 @@ jobs:
         with:
           path: data/maps
           key: maps-v1-${{ hashFiles('data/marine_grid_*.json', 'mapplots.py') }}
+
       - name: Render ocean maps
         run: python mapplots.py
 
@@ -68,8 +69,14 @@ jobs:
           done
 
       - uses: actions/configure-pages@v5
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
+      # Allow GitHub time to register the uploaded artifact
+      - name: Wait for GitHub artifact availability
+        run: sleep 60
+
       - id: deploy
         uses: actions/deploy-pages@v4
