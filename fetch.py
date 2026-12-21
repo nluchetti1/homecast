@@ -400,7 +400,7 @@ def obs_iem(L, icao, days=32):
     params = [("station", st), ("data", "tmpf"), ("data", "dwpf"), ("data", "sknt"), ("tz", "Etc/UTC"), ("format", "onlycomma"),
               ("latlon", "no"), ("missing", "M"), ("trace", "T"), ("report_type", "3"), ("report_type", "4"),
               ("year1", beg.year), ("month1", beg.month), ("day1", beg.day), ("year2", end.year), ("month2", end.month), ("day2", end.day)]
-    r = S.get("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py", params=params, timeout=120); r.raise_for_status()
+    r = S.get("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py", params=params, timeout=(6, 30)); r.raise_for_status()
     f = lambda x: None if x in ("M", "", None) else float(x)
     rows = []
     for line in r.text.strip().split("\n")[1:]:
@@ -438,21 +438,35 @@ def candidate_stations(L):
     return out
 
 
+# All stations share one IEM host. Limit repeated network waits within this job.
+_iem_failures = 0
+
 def fetch_obs(L):
+    global _iem_failures
     ntemp = lambda o: sum(1 for x in o.values() if x["temperature_2m"] is not None)
     cands = candidate_stations(L)
     for st in cands:
+        if _iem_failures >= 2:
+            break
         try:
             o = obs_iem(L, st)
+            _iem_failures = 0
             if ntemp(o) >= 300:
                 return o, st + " (IEM archive)"
             log(L.id, "IEM sparse", st, ntemp(o))
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            _iem_failures += 1
+            log(L.id, "IEM network failure", st, type(e).__name__, str(e)[-180:])
         except Exception as e:
+            _iem_failures = 0
             log(L.id, "IEM failed", st, e)
+    if _iem_failures >= 2:
+        log(L.id, "IEM unreachable twice, skipping IEM for rest of run")
     for st in cands:
         try:
             o = obs_nws(L, st)
             if ntemp(o) >= 72:
+                log(L.id, "NWS fallback", st, ntemp(o), "temperature hours")
                 return o, st + " (api.weather.gov, 7 days only)"
         except Exception as e:
             log(L.id, "NWS obs failed", st, e)
@@ -682,6 +696,8 @@ def build(L, refs_rec, refs_err):
 
 
 def main():
+    global _iem_failures
+    _iem_failures = 0
     os.makedirs(OUT_DIR, exist_ok=True)
     locs = [Loc(d) for d in load(os.path.join(HERE, "locations.json"), [])]
     if not locs:
