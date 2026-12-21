@@ -66,10 +66,10 @@ _META = {}
 def log(*a): print(*a, file=sys.stderr, flush=True)
 
 
-def get_json(url, params=None, tries=3):
+def get_json(url, params=None, tries=3, timeout=60):
     for i in range(tries):
         try:
-            r = S.get(url, params=params, timeout=60)
+            r = S.get(url, params=params, timeout=timeout)
             if r.status_code == 200:
                 return r.json()
             try:
