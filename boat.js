@@ -497,6 +497,76 @@ function renderAll() {
   renderStrip(rows); renderDays(rows); renderWindows(rows); renderCharts(rows); renderVerif(); renderZone();
 }
 
+// Optional Topsail observations stay independent of the forecast pipeline.
+async function updateBanksChannel() {
+  const el = $("bank-level");
+  if (!el) return;
+  try {
+    const r = await fetch("https://api.water.noaa.gov/nwps/v1/gauges/TSBN7/stageflow/observed",
+      {signal: AbortSignal.timeout(10000), cache: "no-store"});
+    if (!r.ok) throw Error();
+    const data = await r.json(), obs = data.observed || data;
+    if (!/^(ft|feet)$/i.test(obs.primaryUnits)) throw Error();
+    const pts = obs.data.map(p => ({t: Date.parse(p.validTime), h: p.primary}))
+      .filter(p => Number.isFinite(p.h) && Math.abs(p.h) < 100 && p.t <= Date.now())
+      .sort((a,b) => b.t - a.t);
+    const last = pts[0];
+    if (!last || Date.now() - last.t > 7200000) throw Error();
+    const prev = pts.find(p => last.t - p.t >= 3600000 && last.t - p.t <= 4500000);
+    const delta = prev && last.h - prev.h;
+    const trend = prev ? " · " + (delta > 0 ? "+" : "") + delta.toFixed(2) + " ft in " +
+      Math.round((last.t-prev.t)/60000) + " min" : "";
+    el.textContent = last.h.toFixed(2) + " ft" + trend + " · " +
+      new Date(last.t).toLocaleString("en-US", {timeZone:"America/New_York", weekday:"short",
+        hour:"numeric", minute:"2-digit", timeZoneName:"short"});
+  } catch {
+    el.textContent = "No recent reading available here. Check NOAA below.";
+  }
+}
+
+// NC DMF Angler's Guide: ID, name, listed depth (ft), minutes N and W at 34° N, 77° W.
+const topsailReefs = [
+  [360,"Topsail",44,20.982,36.183], [364,"Billy Murrell",44,14.806,42.855],
+  [362,"Tom Boyette",54,15.657,30.392], [370,"Meares Harris",52,10.453,45.281],
+  [366,"",66,12.950,25.250], [368,"",66,9.514,25.782]
+];
+function renderReefs() {
+  const list = $("reef-list"), menu = $("reef-time"), g = B.G;
+  if (!list || !menu) return;
+  const bar = B.M.points?.inlet || {lat:34.338, lon:-77.658};
+  const dist = (a,b,c,d) => 60*Math.hypot(a-c,(b-d)*Math.cos((a+c)*Math.PI/360));
+  const now = fmtKeyFor("America/New_York")(new Date());
+  const age = Date.now() - Date.parse(g?.generated);
+  const frames = age >= -300000 && age <= 12*3600000 && Array.isArray(g?.times) && g.fields &&
+    Array.isArray(g.lat) && Array.isArray(g.lon) ? g.times.map((t,i)=>({t,i})).filter(f=>f.t>=now) : [];
+  menu.hidden = !frames.length;
+  menu.replaceChildren(...frames.map(f=>new Option(f.t.slice(5,10)+" · "+hourLabel(f.t)+" ET",f.i)));
+  $("reef-status").textContent = frames.length ? "Model forecast · grid built " + ago(g.generated) :
+    "Forecast grid unavailable or out of date. Showing reef locations only.";
+  const reefs = topsailReefs.map(([id,name,depth,n,w])=>{
+    const lat=34+n/60, lon=-77-w/60;
+    let j=-1, best=Infinity;
+    if (frames.length) g.lat.forEach((a,k)=>{
+      const d=dist(lat,lon,a,g.lon[k]);
+      if (d<best && d<=g.step*43) { best=d; j=k; }
+    });
+    return {id,name,depth,lat,lon,j,miles:dist(lat,lon,bar.lat,bar.lon)};
+  }).sort((a,b)=>a.miles-b.miles);
+  const draw = () => {
+    list.innerHTML = reefs.map(r=>{
+      const value = k => frames.length ? g.fields[k]?.[menu.value]?.[r.j] : null;
+      const show = (k,n,u) => Number.isFinite(value(k)) ? value(k).toFixed(n)+u : "—";
+      const dir = Number.isFinite(value("current_dir")) && value("current_kt")>0 ?
+        " toward "+compass(value("current_dir")) : "";
+      return `<details><summary><b>AR-${r.id} ${r.name}</b> · ${r.miles.toFixed(1)} nm
+        ${frames.length ? `<div class="sub">Water ${show("sst",1,"°F")} · Current ${show("current_kt",2," kt")}${dir} · Seas ${show("wave_height",1," ft")}</div>` : ""}
+        </summary><div>${r.depth} ft · ${r.lat.toFixed(5)}° N, ${(-r.lon).toFixed(5)}° W</div></details>`;
+    }).join("");
+  };
+  menu.onchange = draw;
+  draw();
+}
+
 async function load() {
   try {
     const menu = await (await fetch("data/locations.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -512,6 +582,10 @@ async function load() {
     return;
   }
   B.loaded = true;
+  if (B.id === "topsail") {
+    updateBanksChannel();
+    try { renderReefs(); } catch (err) { console.warn("Reef display unavailable", err); }
+  }
   renderThresholds(); renderAll(); initMap(); loadAlerts();
 }
 
