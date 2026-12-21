@@ -28,6 +28,14 @@
   @media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } }
   h1, h2 { font-family: Audiowide, Barlow, sans-serif; font-weight: 400; letter-spacing: .02em; }
   a { color: var(--teal); }
+  #topsail-fishing a, #topsail-gauge a {color:var(--teal);text-underline-offset:3px}
+  .fishlinks,.fishbar {display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin:8px 0;font-size:14px}
+  .fishlinks a {padding:6px 0}
+  .fishbar {justify-content:space-between}
+  #topsail-fishing summary,#topsail-gauge summary {cursor:pointer;padding:10px 0;line-height:1.6}
+  #reef-list details {border-bottom:1px solid var(--line)}
+  #reef-list details[open] {padding-bottom:10px}
+  #reef-list details[open] b {color:var(--teal)}
 </style>
 </head>
 <body>
@@ -208,6 +216,19 @@
   <div id="bwarn"></div>
   <section class="card" id="bnow"><h2>Right now</h2><div class="sub">Loading…</div></section>
 
+  <section class="card" id="topsail-gauge">
+    <h2>Banks Channel · Topsail Beach</h2>
+    <div id="bank-level" aria-live="polite">Checking water level…</div>
+    <p class="sub">Gauge height about 2 nautical miles from the inlet bar. It does not measure inlet depth or breaking waves.</p>
+    <div class="fishlinks">
+      <a href="https://water.noaa.gov/gauges/tsbn7">NOAA gauge TSBN7 ↗</a>
+      <a href="https://www.saw.usace.army.mil/Missions/Navigation/Hydrographic-Surveys/Inlets-Crossings/">Inlet surveys ↗</a>
+    </div>
+    <details><summary>What do inlet buoys 1 and 2 measure?</summary>
+      <p class="sub">The <a href="https://content.govdelivery.com/accounts/USDHSCG/bulletins/4365002">Coast Guard’s Dec 14, 2026 notice</a> identifies them as navigation markers. No public wave feed was verified for either. The wave observation above comes from a separate station.</p>
+    </details>
+  </section>
+
   <section class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <div><h2 id="bouth">New Topsail Inlet outlook — next 3 days</h2><div class="sub" id="boutsub"></div></div>
@@ -220,6 +241,20 @@
   <section class="days" id="bdays" aria-label="Boating days"></section>
 
   <section class="card"><h2>Best windows (daylight)</h2><div id="bwindows" class="sub"></div></section>
+
+  <section class="card" id="topsail-fishing">
+    <h2>Fishing near New Topsail Inlet</h2>
+    <div class="fishlinks">
+      <a href="https://www.fishermanspost.com/category/fish/topsail-sneads-ferry/">Local catch reports ↗</a>
+      <a href="https://www.deq.nc.gov/about/divisions/marine-fisheries/public-information-and-education/coastal-fishing-information/artificial-reefs/interactive-reef-guide">NC reef map ↗</a>
+      <a href="https://www.deq.nc.gov/about/divisions/marine-fisheries/rules-proclamations-and-size-and-bag-limits/recreational-size-and-bag-limits">Size &amp; bag limits ↗</a>
+    </div>
+    <div class="fishbar"><b>Artificial reefs</b><select id="reef-time" aria-label="Reef forecast time, Eastern" hidden></select></div>
+    <div class="sub" id="reef-status" aria-live="polite"></div>
+    <div id="reef-list"></div>
+    <p class="sub">Straight-line distances from the inlet bar. Water temperature, current and seas are nearest-grid forecasts, not reef observations. Tap a reef for its approximate center and listed depth.</p>
+    <div class="sub">Locations from the <a href="https://www.deq.nc.gov/marine-fisheries/coastal-fishing-information/2017-ncdmf-anglers-guide/download#page=28">2017 NC Angler’s Guide</a>. Use for planning only. Check current charts and the state reef map for structure. Catches aren’t guaranteed.</div>
+  </section>
 
   <div class="charts">
     <div class="card"><h2 id="bprobh">Chance of seas over 3 ft</h2><div class="chartbox"><canvas id="b_prob"></canvas></div><p class="sub" id="bprobnote"></p></div>
