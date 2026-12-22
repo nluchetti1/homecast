@@ -120,7 +120,7 @@ jobs:
 
       # Allow GitHub time to register the uploaded artifact
       - name: Wait for GitHub artifact availability
-        run: sleep 60 km
+        run: sleep 60
 
       - id: deploy
         uses: actions/deploy-pages@v4
