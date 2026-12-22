@@ -26,6 +26,16 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Separate generated maps from Git
+        run: |
+          # Only the index changes. Move the old checkout aside before restoring the cache.
+          git rm -r --cached --ignore-unmatch -q -- data/maps
+          printf '\n/data/maps/\n' >> "$(git rev-parse --git-path info/exclude)"
+          if [ -d data/maps ]; then mv data/maps "$RUNNER_TEMP/maps-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; fi
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -41,22 +51,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/maps
-          key: maps-v1-${{ hashFiles('data/marine_grid_*.json', 'mapplots.py') }}
+          key: maps-v2-${{ hashFiles('data/marine_grid_*.json', 'mapplots.py', 'marine.json') }}
 
       - name: Render ocean maps
         run: python mapplots.py
-
-      - name: Commit data
-        run: |
-          git config user.name "ambrosia-wx-bot"
-          git config user.email "actions@users.noreply.github.com"
-          # stop tracking outputs that are now in .gitignore (one-time cleanup, harmless afterwards)
-          git ls-files -ci --exclude-standard -z | xargs -0 -r git rm --cached -q
-          git add data/
-          if git diff --cached --quiet; then echo "no change"; exit 0; fi
-          git commit -m "data: $(date -u +%Y-%m-%dT%H:%MZ)"
-          git pull --rebase --autostash || true
-          git push
 
       - name: Stage site
         run: |
@@ -68,6 +66,52 @@ jobs:
             case "$(basename "$f")" in archive_*|refs_cache.json|tempest_*|locations.json) ;; *) cp "$f" _site/data/ ;; esac
           done
 
+      - name: Verify staged Topsail maps
+        run: |
+          python - <<'PYTHON'
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+          root = Path("_site/data")
+          maps = root / "maps/topsail"
+          grid = json.loads((root / "marine_grid_topsail.json").read_text())
+          manifest = json.loads((maps / "manifest.json").read_text())
+          age = (datetime.now(timezone.utc) - datetime.fromisoformat(grid["generated"])).total_seconds()/3600
+          print(f"Topsail grid {grid['generated']} ({age:.1f} hours old)")
+          if age > 12:
+              print("::warning::Topsail grid is older than 12 hours. Check Build forecast data for marine FAILED.")
+          if manifest["generated"] != grid["generated"] or manifest["times"] != grid["times"] or not grid["times"]:
+              raise SystemExit("Topsail map times do not match the staged forecast grid")
+          views = manifest["views"]
+          if not views.get("inlet", {}).get("files"):
+              raise SystemExit("Missing Topsail inlet maps")
+          count = 0
+          for view in views.values():
+              for frames in view["files"].values():
+                  if len(frames) != len(grid["times"]):
+                      raise SystemExit("Incomplete map sequence")
+                  for name in frames:
+                      with (maps / name).open("rb") as image:
+                          if image.read(8) != bytes.fromhex("89504e470d0a1a0a"):
+                              raise SystemExit(f"Invalid PNG header in {name}")
+                      count += 1
+          print(f"Verified {count} staged Topsail map files")
+          PYTHON
+
+      - name: Commit data
+        run: |
+          git config user.name "ambrosia-wx-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -- data/
+          if [ -n "$(git ls-files -- data/maps)" ]; then
+            echo "::error::Rendered maps must stay outside Git"
+            exit 1
+          fi
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "data: $(date -u +%Y-%m-%dT%H:%MZ)"
+          # Never overwrite newer work or rebase generated files over a newer build.
+          git push origin HEAD:main
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
@@ -76,7 +120,7 @@ jobs:
 
       # Allow GitHub time to register the uploaded artifact
       - name: Wait for GitHub artifact availability
-        run: sleep 60
+        run: sleep 60 km
 
       - id: deploy
         uses: actions/deploy-pages@v4
