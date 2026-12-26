@@ -36,6 +36,13 @@
   #reef-list details {border-bottom:1px solid var(--line)}
   #reef-list details[open] {padding-bottom:10px}
   #reef-list details[open] b {color:var(--teal)}
+  #yard-now b {color:var(--teal)}
+  #yard-now small {color:var(--ink-2);font-weight:400}
+  #yard-now summary {cursor:pointer;padding-top:12px}
+  #yard-now table {margin:6px 0;font-size:14px}
+  #yard-now th,#yard-now td {padding:5px}
+  #reef-sat {margin:14px 0;border-top:1px solid var(--line);padding-top:6px}
+  #reef-sat select {max-width:100%}
 </style>
 </head>
 <body>
@@ -126,6 +133,7 @@
 <main id="wxmain">
   <div id="wxalerts"></div>
   <div id="warnings"></div>
+  <section class="card" id="yard-now" hidden></section>
   <section class="days" id="days" aria-label="Day forecasts"></section>
 
 <style>
@@ -254,6 +262,8 @@
     <div id="reef-list"></div>
     <p class="sub">Straight-line distances from the inlet bar. Water temperature, current and seas are nearest-grid forecasts, not reef observations. Tap a reef for its approximate center and listed depth.</p>
     <div class="sub">Locations from the <a href="https://www.deq.nc.gov/marine-fisheries/coastal-fishing-information/2017-ncdmf-anglers-guide/download#page=28">2017 NC Angler’s Guide</a>. Use for planning only. Check current charts and the state reef map for structure. Catches aren’t guaranteed.</div>
+    <div id="reef-sat" class="sub">Checking satellite coverage…</div>
+    <p class="sub"><a href="https://eastcoast.coastwatch.noaa.gov/region_se.php" target="_blank" rel="noopener">NOAA CoastWatch imagery ↗</a> · These are surface conditions, not fish detections. Dates are independent of the forecast selector.</p>
   </section>
 
   <div class="charts">
@@ -621,6 +631,30 @@ function renderTable() {
   }
   $("hourly").innerHTML = `<thead><tr><th>Time ${tzAbbr()}</th><th>Temp <span class="r">range</span></th><th>Dew</th><th>RH</th><th>Cloud</th><th>Wind mph</th><th>Gust</th><th>Precip${step > 1 ? " 3h" : ""}</th><th>PoP</th><th>CAPE</th></tr></thead><tbody>${rows}</tbody>`;
 }
+function renderNowcast() {
+  const el = $("yard-now"), a = S.D.nowcast;
+  el.hidden = !S.D.tempest;
+  if (el.hidden) return;
+  const first = a?.frames?.[0];
+  const age = first ? (Date.now()-Date.parse(first.valid))/3600000 : Infinity;
+  const heading = '<h2>Backyard nowcast <span class="sub">· experimental</span></h2>';
+  if (!(age >= 0 && age < 2)) {
+    el.innerHTML = heading + '<div class="sub">Waiting for a recent complete Tempest hour. The regular forecast continues below.</div>';
+    return;
+  }
+  const stamp = t => new Date(t).toLocaleTimeString("en-US",{timeZone:S.D.tz,hour:"numeric",minute:"2-digit"});
+  const val = n => Number.isFinite(n) ? n.toFixed(1) : "—";
+  const rows = a.frames.map(f => `<tr><th scope="row">${stamp(f.valid)}<br><small>${f.h ? "+"+f.h+" h" : "Tempest"}</small></th>${f.pred.map((n,j) =>
+    `<td><b>${val(n)}</b><br><small>${val(f.base[j])}</small></td>`).join("")}</tr>`).join("");
+  const scores = Object.entries(a.scores).map(([h,xs]) => `<tr><th>+${h} h</th>${xs.map(x =>
+    `<td>${x.n ? x.mae.map(val).join(' → ') : "—"}<br><small>${x.n} pairs</small></td>`).join("")}</tr>`).join("");
+  el.innerHTML = heading + `<div class="sub">Home time · <b>Tempest-adjusted</b> above the default 7-day skill blend. Your blend settings stay unchanged.</div>
+    <div class="scroll"><table><thead><tr><th>Time</th><th>Temp °F</th><th>Dew °F</th><th>Wind mph</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <details><summary>Does the adjustment help?</summary><p class="sub">Mean absolute error over 30 days · blend → nowcast. Lower is better. The first issued forecast each hour is saved. Lead times start at the observation hour, so actual advance notice is shorter.</p>
+    <div class="scroll"><table><thead><tr><th>Lead</th><th>Temp °F</th><th>Dew °F</th><th>Wind mph</th></tr></thead><tbody>${scores}</tbody></table></div>
+    <p class="sub">The adjustment fades faster for wind and returns to the blend by hour six. Dashes mean a missing or flagged reading, or too few observations to score.</p></details>`;
+}
+
 function renderHeader() {
   const D = S.D, gen = new Date(D.generated), hrs = (Date.now() - gen) / 3.6e6;
   const n = ORDER.filter(has).length, tot = ORDER.filter(k => src(k)).length;
@@ -637,7 +671,7 @@ function renderHeader() {
 }
 function renderAll() {
   if (!S.D) return;
-  renderHeader(); renderModelTable(); renderVerif(); renderLegend(); renderDays(); renderCharts(); renderTable();
+  renderHeader(); renderNowcast(); renderModelTable(); renderVerif(); renderLegend(); renderDays(); renderCharts(); renderTable();
 }
 
 // ---------- location handling ----------

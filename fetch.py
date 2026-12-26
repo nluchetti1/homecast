@@ -701,9 +701,16 @@ def build(L, refs_rec, refs_err):
             m["temperature_2m"] = [rnd(x, 1) for x in m["temperature_2m"]]
             m["precipitation"] = [rnd(x, 3) for x in m["precipitation"]]
     n_obs = {str(w): sum(1 for t in obs if t >= L.key(datetime.now(timezone.utc) - timedelta(days=w))) for w in WINDOWS}
-    return dict(id=L.id, name=L.name, generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    result = dict(id=L.id, name=L.name, generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 lat=L.lat, lon=L.lon, tz=L.tzname, times=times, sources=sources,
                 verification=dict(station=station, windows=WINDOWS, scores=V, n_obs=n_obs), weights=W, tempest=tinfo)
+    if tinfo:
+        try:
+            import backyard_now
+            result["nowcast"] = backyard_now.experiment(result, tp["hourly"], L, OUT_DIR, save)
+        except Exception as exc:
+            log("::warning::Backyard nowcast unavailable", type(exc).__name__)
+    return result
 
 
 def main():
@@ -733,6 +740,12 @@ def main():
         marine_menu = marine.main()
     except Exception as e:
         log("marine step failed", e)
+    if any(area["id"] == "topsail" for area in marine_menu):
+        try:
+            import reef_satellite
+            reef_satellite.update(OUT_DIR, S, save, log)
+        except Exception as exc:
+            log("::warning::Satellite refresh unavailable", type(exc).__name__)
     save(os.path.join(OUT_DIR, "locations.json"), dict(generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                                                        locations=menu, marine=marine_menu))
     if failures == len(locs):

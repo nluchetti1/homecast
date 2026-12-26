@@ -8,3 +8,4 @@ data/*.json
 !data/ml_report.json
 __pycache__/
 data/maps/
+!data/satellite_topsail.json
