@@ -56,6 +56,12 @@ jobs:
       - name: Render ocean maps
         run: python mapplots.py
 
+      - name: Render Cartopy fishing maps
+        continue-on-error: true
+        run: |
+          rm -rf data/maps/fishing
+          python fishmaps.py
+
       - name: Stage site
         run: |
           mkdir -p _site/data

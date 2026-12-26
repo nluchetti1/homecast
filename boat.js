@@ -530,79 +530,68 @@ const topsailReefs = [
   [362,"Tom Boyette",54,15.657,30.392], [370,"Meares Harris",52,10.453,45.281],
   [366,"",66,12.950,25.250], [368,"",66,9.514,25.782]
 ];
-// Display each analysis separately. Cloud gaps are never filled with model values.
+// Cartopy atlas is generated independently of the forecast and map time slider.
 async function satellitePanel() {
   const panel = $("reef-sat");
   if (!panel) return;
-  const message = "Satellite grids unavailable. See NOAA CoastWatch for regional imagery.";
+  const root = "data/maps/fishing/";
+  const message = "Fishing maps unavailable. See NOAA CoastWatch below for regional imagery.";
   try {
-    const res = await fetch("data/satellite_topsail.json?t="+Date.now(),{cache:"no-store"});
+    const res = await fetch(root+"manifest.json?t="+Date.now(),{cache:"no-store"});
     if (!res.ok) throw Error();
     const data = await res.json();
-    const choices = [];
-    for (const [kind, label] of [["sst","SST · MUR"],["chl","Chlorophyll · VIIRS"]]) {
-      const grid = data[kind];
-      for (const frame of grid?.frames || []) {
-        const age = (Date.now()-Date.parse(frame.time))/86400000;
-        if (age >= -1 && age < 8) choices.push({kind,grid,frame,label,age});
-      }
-    }
-    if (!choices.length) throw Error();
-    panel.innerHTML = `<div class="fishbar"><b>Satellite fishing maps</b><select aria-label="Satellite product and date"></select></div>
-      <div class="sub" id="sat-date"></div><canvas width="840" height="680" role="img" style="width:100%;display:block;margin:10px 0;border-radius:9px"></canvas>
-      <div class="sub" id="sat-info"></div><div class="scroll"><table id="sat-values"></table></div>`;
-    const menu = panel.querySelector("select"), canvas = panel.querySelector("canvas");
-    choices.forEach((p,i)=>menu.add(new Option(p.label+" · "+p.frame.time.slice(5,10),i)));
+    const age = stamp => (Date.now()-Date.parse(stamp))/3600000;
+    const old = age(data.generated)>6;
+    const species = data.species;
+    const layers = [{title:"Species habitat fit"},...data.maps];
+    if (!species.length) throw Error();
+    panel.innerHTML = `<div class="fishbar"><b>Fishing atlas · New Topsail</b></div>
+      <div class="fishbar"><label for="fish-species">Target species</label><select id="fish-species"></select></div>
+      <div class="fishbar"><label for="fish-layer">Map layer</label><select id="fish-layer"></select></div>
+      <div id="fish-date" aria-live="polite"></div>
+      <a id="fish-full" target="_blank" rel="noopener"><img id="fish-image" style="width:100%;display:block;margin:8px 0;border-radius:9px" alt=""></a>
+      <div id="fish-info"></div><div id="fish-values"></div>
+      <details style="margin-top:12px"><summary>How to read these maps</summary>
+      <p>Experimental habitat scores compare conditions on a 0–100 scale. They are not catch probabilities. A top-ranked reef can still be a poor match. Small differences may be noise.</p>
+      <p>Species weights combine depth, reef distance, bottom slope, temperature and color breaks, surface convergence and tide change. Warm-water species also get a temperature penalty. Missing factors are omitted and remaining weights rescaled. Input weight shows how much of the original mix was available.</p>
+      <p>Satellite fields older than 72 hours at build time are excluded. Warm-water species require recent SST. Wrightsville Beach tide change is a shared timing proxy, not inlet flow.</p>
+      <p>Tap a map to enlarge. White contours mark depths in feet. Dark ocean gaps indicate missing coverage. Shading interpolates between grid points. Reef values use the nearest grid point. These maps are unsuitable for navigation.</p>
+      <p>GSHHG shoreline · GEBCO Compilation Group (2020) GEBCO_2020 Grid via NOAA CoastWatch · Open-Meteo marine forecast. Species guidance from
+      <a href="https://www.fisheries.noaa.gov/species/king-mackerel">NOAA Fisheries</a> and
+      <a href="https://ncseagrant.ncsu.edu/hooklinescience/what-depth-and-water-temperature-do-mahi-mahi-prefer/">NC Sea Grant</a>. Weights are experimental.</p></details>`;
+    const target = $("fish-species"), menu = $("fish-layer"), img = $("fish-image");
+    species.forEach((s,i)=>target.add(new Option(s.title,i)));
+    layers.forEach((s,i)=>menu.add(new Option(s.title,i)));
     function paint() {
-      const {grid,frame,kind,age} = choices[+menu.value], isT = kind==="sst";
-      const z=frame.values, Y=grid.lat, X=grid.lon, nx=X.length, ny=Y.length;
-      const usable=z.filter(Number.isFinite), unit=isT?"°F":"mg/m³";
-      const lo=isT ? Math.floor(Math.min(...usable)) : -1.3;
-      const hi=isT ? Math.max(lo+1, Math.ceil(Math.max(...usable))) : 1;
-      const colors = isT ? ["#223581","#2261b7","#1a96bb","#31c5b4","#a5d56e","#f8d451","#fa8c38","#da3947"] :
-        ["#2a2376","#2350ac","#057fa6","#119b87","#6cbc55","#d6d746","#e68b2c","#a73c30"];
-      const color = v=>colors[Math.min(7,Math.max(0,Math.floor(8*((isT?v:Math.log10(v))-lo)/(hi-lo))))];
-      const ctx=canvas.getContext("2d");
-      ctx.fillStyle="#100c27"; ctx.fillRect(0,0,840,680);
-      const dx=840/nx,dy=580/ny;
-      z.forEach((v,i)=>{if(Number.isFinite(v)){ctx.fillStyle=color(v);ctx.fillRect((i%nx)*dx,Math.floor(i/nx)*dy,dx+0.5,dy+0.5);}});
-      const pos=(a,arr)=>(a-arr[0])/(arr[1]-arr[0]);
-      function pin(lat,lon,label) {
-        const i=pos(lon,X),j=pos(lat,Y),x=(i+.5)*dx,y=(j+.5)*dy;
-        ctx.beginPath();ctx.arc(x,y,8,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill();ctx.lineWidth=5;ctx.strokeStyle="#110c29";ctx.stroke();
-        ctx.font="bold 25px sans-serif";ctx.textAlign="left";ctx.lineWidth=6;
-        ctx.strokeText(label,x+14,y+8);ctx.fillText(label,x+14,y+8);
-        return z[Math.round(j)*nx+Math.round(i)];
-      }
-      pin(34.338,-77.658,"Inlet");
-      const reefRows=topsailReefs.map(([id,name,,n,w])=>{
-        const v=pin(34+n/60,-77-w/60,String(id));
-        return `<tr><td style="text-align:left">AR-${id} ${name}</td><td>${Number.isFinite(v)?v.toFixed(isT?1:2)+" "+unit:"No pixel"}</td></tr>`;
-      });
-      ctx.font="22px sans-serif";
-      colors.forEach((c,i)=>{ctx.fillStyle=c;ctx.fillRect(20+i*100,599,100,20);});
-      ctx.fillStyle="#fff";
-      for(const k of [0,2,4,6,8]){
-        ctx.textAlign=k===0?"left":k===8?"right":"center";
-        const v=lo+k*(hi-lo)/8;
-        ctx.fillText(isT?v.toFixed(1):(10**v).toFixed(2),20+k*100,652);
-      }
-      const title=isT?"NASA JPL MUR · daily SST analysis (~1 km)":"NOAA-20 VIIRS · daily chlorophyll-a (~4 km)";
-      canvas.setAttribute("aria-label",title+" over the six Topsail reefs. Values below.");
-      $("sat-date").textContent=title+" · "+frame.time.slice(0,10)+" UTC · "+unit+(age>3?" · Older than 3 days":"");
-      $("sat-info").textContent=(isT?"Look for sharp changes between warmer and cooler water. This analysis fills gaps between satellite observations.":
-        "Color changes can indicate plankton gradients. Sediment can distort coastal readings. Scale is logarithmic.")+
-        " Dark areas are land or missing pixels. Numbers mark reefs. North is up.";
-      $("sat-values").innerHTML=reefRows.join("");
+      const fit = menu.selectedIndex===0;
+      const layer = fit ? species[target.selectedIndex] : layers[menu.selectedIndex];
+      const time = layer.time || data.generated;
+      const when = new Date(time).toLocaleString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+      const satellite = /^(sst|chl)/.test(layer.id);
+      const stamp = satellite ? layer.time.slice(0,10)+" UTC"+(age(time)>72?" · Older than 3 days":"") :
+        (layer.id==="flow"?"Forecast ":"Built ")+when+" ET";
+      $("fish-date").textContent = (old?"Older build · check dates. ":"")+stamp+(fit?" · "+data.inputs.join(" · "):"");
+      const link = $("fish-full");
+      link.hidden=false;
+      img.onerror=()=>{link.hidden=true; $("fish-info").textContent=message;};
+      img.alt=layer.title+" near New Topsail Inlet · "+stamp;
+      link.href=img.src=root+layer.id+".png?v="+encodeURIComponent(data.generated);
+      const rows = topsailReefs.slice();
+      if(fit) rows.sort(([a],[b])=>(layer.values[b]??-1)-(layer.values[a]??-1));
+      const weak = fit && (layer.values[rows[0][0]]??100)<35;
+      $("fish-info").textContent = (weak?"Low fit at every scored reef. ":"")+layer.note+
+        (fit?" Experimental habitat index, not catch odds."+(species.length<4?" Some targets lack recent SST.":""):"");
+      $("fish-values").innerHTML = rows.map(([id,name])=>{
+        const v = layer.values[id];
+        const value = !Number.isFinite(v)?"No coverage":fit?Math.round(v)+" / 100":v+" "+layer.unit;
+        return `<div style="border-bottom:1px solid var(--line);padding:8px 0"><div class="fishbar" style="margin:0"><b>AR-${id} ${esc(name)}</b><span>${esc(value)}</span></div>
+          ${fit && Number.isFinite(v)?esc(layer.reasons[id]):""}</div>`;
+      }).join("");
     }
+    target.onchange=()=>{menu.selectedIndex=0;paint();};
     menu.onchange=paint;
     paint();
-    if(!choices.some(c=>c.kind==="sst") || !choices.some(c=>c.kind==="chl")){
-      const note=document.createElement("p");note.className="sub";
-      note.textContent=choices[0].kind==="sst"?"No recent usable chlorophyll scene.":"No recent SST analysis.";
-      panel.append(note);
-    }
-  } catch { panel.textContent=message; }
+  } catch (error) { panel.textContent=message; console.warn(message,error); }
 }
 
 function renderReefs() {
