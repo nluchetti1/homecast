@@ -496,7 +496,9 @@ def update_archive(L, archive, sources, times, now_key):
         return archive
     k0 = times.index(now_key)
     for key, s in sources.items():
-        if s["kind"] == "det":
+        # Keep actual Home model inputs for paired replays. Operational
+        # deterministic scores still use the independent previous-runs feed.
+        if s["kind"] == "det" and not L.tempest:
             continue
         for v in VERIF_VARS:
             for d in LEADS:
@@ -645,16 +647,18 @@ def build(L, refs_rec, refs_err):
             sources["ml"] = ml
     obs, station = fetch_obs(L)
 
+    ap = os.path.join(OUT_DIR, f"archive_{L.id}.json")
+    archive = load(ap, {})
     # backyard Tempest: correct toward the yard, and score models against the yard once it has a week of data
     tinfo, vobs, vstation = None, obs, station
     if L.tempest:
         import tempest
         tp = tempest.update(L)
         if tp:
-            offs = tempest.yard_offsets(tp, obs) if obs else None
+            offs = tempest.yard_offsets(tp, obs or {})
             dev = tp.get("device", {})
             label = f"Tempest {dev.get('serial') or ''}".strip()
-            if offs and offs.get("ready"):
+            if obs and offs and offs.get("ready"):
                 base = {}
                 detk = [k for k, *_ in DET if "series" in sources.get(k, {})]
                 for v in VARS:
@@ -664,21 +668,28 @@ def build(L, refs_rec, refs_err):
                                for k in range(len(times))]
                 sources["yard"] = tempest.yard_source(times, base, offs, (station or "the airport").split(" (")[0])
             yv = tempest.obs_for_verification(tp)
+            calibration = {}
+            if yv and offs and offs.get("ready") and "series" in sources.get("ml", {}):
+                from yard_calibration import fallback
+                yard, calibration = fallback(times, now_key, sources["ml"]["series"],
+                                             archive.get("ml", {}), yv, sources.pop("yard", None))
+                if yard:
+                    sources["yard"] = yard
             if yv:
                 vobs, vstation = yv, f"{label} (your yard)"
             tinfo = dict(device=dev, latest=tp.get("latest"), hours=len(tp["hourly"]),
-                         days=(offs or {}).get("days"), correction_ready=bool(offs and offs.get("ready")),
+                         days=(offs or {}).get("days"), correction_ready="yard" in sources,
+                         calibration=calibration,
                          offsets=(offs or {}).get("offsets"), verifying_against_yard=bool(yv),
                          sun_heated_hours=sum(1 for x in tp["hourly"].values() if x.get("sun_heated")))
 
     good = {k: s for k, s in sources.items() if "series" in s}
-    ap = os.path.join(OUT_DIR, f"archive_{L.id}.json")
-    archive = update_archive(L, load(ap, {}), good, times, now_key)
+    archive = update_archive(L, archive, good, times, now_key)
     save(ap, archive)
 
     obs, station = vobs, vstation
     V = verify(L, good, obs, archive, now_key) if obs else {}
-    if V and "ml" in good:
+    if V and "ml" in good and not (tinfo and tinfo["verifying_against_yard"]):
         seed_ml_scores(V, good["ml"])
     W = {w: weights(good, V[w]) for w in V} if V else None
 
