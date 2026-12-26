@@ -71,7 +71,7 @@
         -76.3
       ],
       "step": 0.0833,
-      "every_hours": 8,
+      "every_hours": 3,
       "frame_hours": 2
     },
     "thresholds": {
