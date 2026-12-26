@@ -52,6 +52,58 @@ def discover():
     raise RuntimeError("no Tempest (ST) device found for this token")
 
 
+def archive_hours(L, hourly, fresh, now):
+    """Keep monthly UTC targets for future training, independent of cache expiry.
+
+    Each record represents the final ten minutes ending at valid time.
+    Temperatures are Fahrenheit, speeds mph, direction degrees. Exclude
+    sun_heated records for temperature and dewpoint training. Older cache
+    rows have no sample count, humidity, pressure or radiation metadata.
+    """
+    months = {}
+    for local, row in hourly.items():
+        # Legacy cache keys lack an offset. Never guess a repeated DST hour.
+        dt = datetime.fromisoformat(local).replace(tzinfo=L.tz)
+        if dt.utcoffset() != dt.replace(fold=1).utcoffset():
+            continue
+        utc = dt.astimezone(timezone.utc)
+        if utc <= now:
+            key = utc.strftime("%Y-%m-%dT%H:%MZ")
+            months.setdefault(key[:7], {})[key] = row
+    root = os.path.join(fetch.OUT_DIR, "tempest_history", L.id)
+    os.makedirs(root, exist_ok=True)
+    for key in fresh:
+        months.setdefault(key[:7], {})
+    for month, cached in months.items():
+        path = os.path.join(root, month + ".json")
+        # Read strictly: never replace an unreadable archive with a short cache.
+        try:
+            with open(path, encoding="utf-8") as src:
+                records = json.load(src)
+        except FileNotFoundError:
+            records = {}
+        if not isinstance(records, dict):
+            raise ValueError("Invalid Tempest history: " + month)
+        old = records.copy()
+        for key, row in cached.items():
+            records.setdefault(key, row)
+        for key, row in fresh.items():
+            if key[:7] == month and row["samples"] >= records.get(key, {}).get("samples", 0):
+                records[key] = row
+        if records == old:
+            continue
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as dst:
+                json.dump(records, dst, sort_keys=True, indent=1, allow_nan=False)
+                dst.write("\n")
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        log(L.id, "Tempest history", month, len(records), "hours")
+
+
 def update(L):
     """Returns cache dict {device, hourly{local key: {...}}, latest} or None when no token is configured."""
     if not os.environ.get("TEMPEST_TOKEN"):
@@ -76,6 +128,7 @@ def update(L):
                     minutes[int(o[0])] = o
             t = t2
         hourly = cache.get("hourly", {})
+        fresh = {}
         for top_epoch in sorted({(e // 3600 + (1 if e % 3600 else 0)) * 3600 for e in minutes}):
             win = [minutes[e] for e in minutes if top_epoch - 600 < e <= top_epoch]
             if len(win) < 3:
@@ -96,6 +149,17 @@ def update(L):
                              wind_gusts_10m=round(max(wg) * 2.236936, 1) if wg else None,
                              wind_direction_10m=round((math.degrees(math.atan2(u, v)) + 360) % 360) if (u or v) else None,
                              sun_heated=flag)
+            if top_epoch <= now.timestamp():
+                valid = datetime.fromtimestamp(top_epoch, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+                pressure = f(6)
+                fresh[valid] = dict(hourly[k], samples=len(win),
+                                    humidity_pct=round(RH, 2) if RH is not None else None,
+                                    solar_w_m2=round(sum(sol) / len(sol), 2) if sol else None,
+                                    pressure_hpa=round(sum(pressure) / len(pressure), 2) if pressure else None)
+        try:
+            archive_hours(L, hourly, fresh, now)
+        except Exception as err:
+            log("::warning::Tempest history update failed", L.id, type(err).__name__)
         if minutes:
             e = max(minutes); o = minutes[e]
             td = dewpoint_c(o[7], o[8])
