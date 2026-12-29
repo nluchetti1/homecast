@@ -2290,5 +2290,17 @@
   "wind_direction_10m": 13,
   "wind_gusts_10m": 1.3,
   "wind_speed_10m": 0.1
+ },
+ "2026-12-29T07:00Z": {
+  "dew_point_2m": 45.7,
+  "humidity_pct": 90.0,
+  "pressure_hpa": 1017.4,
+  "samples": 10,
+  "solar_w_m2": 0.0,
+  "sun_heated": false,
+  "temperature_2m": 48.5,
+  "wind_direction_10m": 334,
+  "wind_gusts_10m": 1.8,
+  "wind_speed_10m": 1.2
  }
 }
