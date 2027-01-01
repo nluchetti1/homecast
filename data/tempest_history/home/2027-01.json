@@ -75,7 +75,7 @@
   "dew_point_2m": 49.6,
   "humidity_pct": 88.0,
   "pressure_hpa": 1021.23,
-  "samples": 9,
+  "samples": 10,
   "solar_w_m2": 0.0,
   "sun_heated": false,
   "temperature_2m": 53.0,
