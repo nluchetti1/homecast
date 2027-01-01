@@ -1,0 +1,14 @@
+{
+ "2027-01-01T00:00Z": {
+  "dew_point_2m": 52.0,
+  "humidity_pct": 80.9,
+  "pressure_hpa": 1019.95,
+  "samples": 10,
+  "solar_w_m2": 0.0,
+  "sun_heated": false,
+  "temperature_2m": 57.8,
+  "wind_direction_10m": 76,
+  "wind_gusts_10m": 8.9,
+  "wind_speed_10m": 5.1
+ }
+}
