@@ -70,5 +70,17 @@
   "wind_direction_10m": 346,
   "wind_gusts_10m": 1.6,
   "wind_speed_10m": 0.6
+ },
+ "2027-01-01T06:00Z": {
+  "dew_point_2m": 49.6,
+  "humidity_pct": 88.0,
+  "pressure_hpa": 1021.23,
+  "samples": 9,
+  "solar_w_m2": 0.0,
+  "sun_heated": false,
+  "temperature_2m": 53.0,
+  "wind_direction_10m": 60,
+  "wind_gusts_10m": 2.9,
+  "wind_speed_10m": 2.0
  }
 }
